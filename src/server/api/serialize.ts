@@ -1,5 +1,6 @@
 import 'server-only';
 import type { ApiBillView, ApiTransactionView, BudgetSnapshot } from '@/server/dal/apiV1';
+import type { PossibleDuplicate } from '@/server/dal/context';
 import { diffDays, money } from './schemas';
 
 /** Formato JSON (snake_case) das entidades expostas pela API v1. */
@@ -18,6 +19,17 @@ export function serializeTransaction(t: ApiTransactionView) {
     account_inferred: t.accountInferred,
     author_user_id: t.authorUserId,
     created_at: t.createdAt.toISOString(),
+  };
+}
+
+/** `possible_duplicate_of` da criação de lançamento (§5.4). */
+export function serializePossibleDuplicate(d: PossibleDuplicate | null) {
+  if (!d) return null;
+  return {
+    id: d.transactionId,
+    occurred_on: d.occurredOn,
+    ...money(d.amountCents),
+    source: d.source,
   };
 }
 

@@ -1,17 +1,26 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useActionState, useEffect, useState } from 'react';
+import { useActionState, useEffect, useState, useTransition } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogCloseIcon,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { formatBRL } from '@/lib/money';
 import {
   createTransactionAction,
   createTransferAction,
+  mergeTransactionAction,
   updateTransactionAction,
   type TransactionFormState,
   type TransferFormState,
@@ -89,14 +98,43 @@ function EntryForm({
   const action = isEdit ? updateTransactionAction : createTransactionAction;
   const [state, formAction, pending] = useActionState(action, initialEntryState);
   const [type, setType] = useState<'expense' | 'income'>(defaultValues?.type ?? 'expense');
+  const [merging, startMerge] = useTransition();
+  const [resolvedId, setResolvedId] = useState<string | null>(null);
+
+  const duplicate =
+    state.status === 'ok' && state.id !== resolvedId ? state.possibleDuplicate : undefined;
 
   useEffect(() => {
-    if (state.status === 'ok') {
+    // Com possível duplicado (§5.4) o lançamento já foi criado, mas a
+    // navegação espera a escolha no diálogo "Mesclar" / "Manter os dois".
+    if (state.status === 'ok' && !state.possibleDuplicate) {
       toast.success(isEdit ? 'Lançamento atualizado.' : 'Lançamento criado.');
       router.push('/lancamentos');
       router.refresh();
     }
   }, [state, isEdit, router]);
+
+  function finish(message: string) {
+    if (state.status === 'ok') setResolvedId(state.id);
+    toast.success(message);
+    router.push('/lancamentos');
+    router.refresh();
+  }
+
+  function keepBoth() {
+    finish('Lançamento criado. Os dois foram mantidos.');
+  }
+
+  function merge() {
+    if (state.status !== 'ok' || !state.possibleDuplicate) return;
+    const newId = state.id;
+    const existingId = state.possibleDuplicate.transactionId;
+    startMerge(async () => {
+      const result = await mergeTransactionAction(newId, existingId);
+      if (result.ok) finish('Lançamentos mesclados.');
+      else toast.error(result.message ?? 'Não foi possível mesclar os lançamentos.');
+    });
+  }
 
   const visibleCategories = categories.filter((c) => c.kind === type);
 
@@ -224,11 +262,59 @@ function EntryForm({
         </p>
       ) : null}
 
-      <Button type="submit" disabled={pending} className="w-full">
+      <Button type="submit" disabled={pending || Boolean(duplicate)} className="w-full">
         {pending ? 'Salvando…' : isEdit ? 'Salvar alterações' : 'Lançar'}
       </Button>
+
+      <Dialog
+        open={Boolean(duplicate)}
+        onOpenChange={(open) => {
+          // Fechar sem escolher (Esc/fundo/X) equivale a "Manter os dois".
+          if (!open && !merging) keepBoth();
+        }}
+      >
+        <DialogPopup aria-label="Possível lançamento duplicado">
+          <DialogHeader>
+            <DialogTitle>Possível lançamento duplicado</DialogTitle>
+            <DialogCloseIcon disabled={merging} />
+          </DialogHeader>
+          {duplicate ? (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Já existe um lançamento parecido, ainda não conciliado:{' '}
+                <strong className="text-foreground">{formatBRL(duplicate.amountCents)}</strong> em{' '}
+                <strong className="text-foreground">{formatIsoDate(duplicate.occurredOn)}</strong> (
+                {SOURCE_LABELS[duplicate.source] ?? duplicate.source}). O seu foi salvo. Se for o
+                mesmo gasto, mescle para não contar duas vezes.
+              </p>
+              <div className="grid gap-2">
+                <Button type="button" onClick={merge} disabled={merging}>
+                  {merging ? 'Mesclando…' : 'Mesclar com o lançamento existente'}
+                </Button>
+                <Button type="button" variant="outline" onClick={keepBoth} disabled={merging}>
+                  Manter os dois
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </form>
   );
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  manual: 'Manual',
+  whatsapp: 'WhatsApp',
+  import_csv: 'Importação (CSV)',
+  import_ofx: 'Importação (OFX)',
+  recurring: 'Recorrente',
+};
+
+/** `YYYY-MM-DD` → `DD/MM/YYYY` (sem passar por `Date`, evita deslocamento de fuso). */
+function formatIsoDate(iso: string): string {
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
 }
 
 function TransferForm({ accounts }: { accounts: AccountOption[] }) {

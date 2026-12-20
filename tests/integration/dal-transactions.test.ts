@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { users, wallets } from '@/server/db/schema';
+import { transactions, users, wallets } from '@/server/db/schema';
 import { createTestWalletContext, type WalletContext } from '@/server/dal/context';
 import {
   archiveAccount,
@@ -20,6 +20,7 @@ import {
   getTransaction,
   getTransfer,
   listTransactions,
+  mergeDuplicateTransaction,
   softDeleteTransaction,
   updateTransaction,
   updateTransfer,
@@ -221,6 +222,172 @@ describe('dal/transactions — createTransaction', () => {
     };
     await createTransaction(ctx, input);
     await expect(createTransaction(ctx, input)).rejects.toThrow();
+  });
+});
+
+describe('dal/transactions — verificação inversa de duplicidade (§5.4)', () => {
+  it('lançamento manual depois do extrato: cria normalmente e devolve possibleDuplicateOf', async () => {
+    const account = await createAccount(ctx, { name: 'Conta dedup inversa', type: 'checking' });
+    const [imported] = await db
+      .insert(transactions)
+      .values({
+        walletId: ctx.walletId,
+        accountId: account.id,
+        createdByUserId: ctx.userId,
+        type: 'expense',
+        amountCents: 7_731,
+        occurredOn: '2026-10-10',
+        description: 'COMPRA CARTAO PADARIA 1234',
+        source: 'import_ofx',
+        fitid: 'FIT-INV-1',
+      })
+      .returning();
+
+    const created = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 7_731,
+      occurredOn: '2026-10-12',
+      description: 'Padaria',
+      accountId: account.id,
+      source: 'manual',
+    });
+    expect(created.id).not.toBe(imported!.id);
+    expect(created.possibleDuplicateOf).toEqual({
+      transactionId: imported!.id,
+      occurredOn: '2026-10-10',
+      amountCents: 7_731,
+      source: 'import_ofx',
+    });
+    expect(await getTransaction(ctx, created.id)).not.toBeNull();
+  });
+
+  it('sem candidato (valor, tipo ou janela diferentes) ⇒ sem possibleDuplicateOf', async () => {
+    const account = await createAccount(ctx, { name: 'Conta sem duplicado', type: 'checking' });
+    await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 8_801,
+      occurredOn: '2026-10-01',
+      description: 'Base',
+      accountId: account.id,
+      source: 'manual',
+    });
+    const otherAmount = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 8_802,
+      occurredOn: '2026-10-01',
+      description: 'Base',
+      accountId: account.id,
+      source: 'manual',
+    });
+    const otherType = await createTransaction(ctx, {
+      type: 'income',
+      amountCents: 8_801,
+      occurredOn: '2026-10-01',
+      description: 'Base',
+      accountId: account.id,
+      source: 'manual',
+    });
+    const outOfWindow = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 8_801,
+      occurredOn: '2026-10-05',
+      description: 'Base',
+      accountId: account.id,
+      source: 'manual',
+    });
+    expect(otherAmount.possibleDuplicateOf).toBeUndefined();
+    expect(otherType.possibleDuplicateOf).toBeUndefined();
+    expect(outOfWindow.possibleDuplicateOf).toBeUndefined();
+  });
+
+  it('decisão de escopo: avisa também manual × manual (qualquer origem não reconciliada)', async () => {
+    const account = await createAccount(ctx, { name: 'Conta manual x manual', type: 'checking' });
+    const first = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 9_901,
+      occurredOn: '2026-09-20',
+      description: 'Farmácia',
+      accountId: account.id,
+      source: 'manual',
+    });
+    const second = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 9_901,
+      occurredOn: '2026-09-21',
+      description: 'Farmácia',
+      accountId: account.id,
+      source: 'manual',
+    });
+    expect(second.possibleDuplicateOf?.transactionId).toBe(first.id);
+  });
+
+  it('mergeDuplicateTransaction mantém o existente, completa categoria/notas e apaga o novo', async () => {
+    const account = await createAccount(ctx, { name: 'Conta mesclar', type: 'checking' });
+    const category = await createCategory(ctx, { name: 'Padaria mesclar', kind: 'expense' });
+    const [imported] = await db
+      .insert(transactions)
+      .values({
+        walletId: ctx.walletId,
+        accountId: account.id,
+        createdByUserId: ctx.userId,
+        type: 'expense',
+        amountCents: 6_602,
+        occurredOn: '2026-08-10',
+        description: 'COMPRA PADARIA',
+        source: 'import_ofx',
+        fitid: 'FIT-MERGE-1',
+      })
+      .returning();
+    const created = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 6_602,
+      occurredOn: '2026-08-10',
+      description: 'Pão',
+      accountId: account.id,
+      categoryId: category.id,
+      notes: 'café da manhã',
+      source: 'manual',
+    });
+    expect(created.possibleDuplicateOf?.transactionId).toBe(imported!.id);
+
+    const kept = await mergeDuplicateTransaction(ctx, created.id, imported!.id);
+    expect(kept.id).toBe(imported!.id);
+    expect(kept.categoryId).toBe(category.id);
+    expect(kept.notes).toBe('café da manhã');
+    expect(kept.fitid).toBe('FIT-MERGE-1');
+    expect(await getTransaction(ctx, created.id)).toBeNull();
+    expect(await getTransaction(ctx, imported!.id)).not.toBeNull();
+  });
+
+  it('mergeDuplicateTransaction recusa valor diferente, o mesmo id e outra carteira', async () => {
+    const account = await createAccount(ctx, { name: 'Conta mesclar recusa', type: 'checking' });
+    const a = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 5_501,
+      occurredOn: '2026-07-01',
+      description: 'A',
+      accountId: account.id,
+      source: 'manual',
+    });
+    const b = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 5_502,
+      occurredOn: '2026-07-01',
+      description: 'B',
+      accountId: account.id,
+      source: 'manual',
+    });
+    await expect(mergeDuplicateTransaction(ctx, a.id, b.id)).rejects.toThrow();
+    await expect(mergeDuplicateTransaction(ctx, a.id, a.id)).rejects.toThrow();
+
+    const otherWalletCtx = createTestWalletContext({
+      db,
+      walletId: crypto.randomUUID(),
+      userId: ctx.userId,
+    });
+    await expect(mergeDuplicateTransaction(otherWalletCtx, a.id, b.id)).rejects.toThrow();
+    expect(await getTransaction(ctx, a.id)).not.toBeNull();
+    expect(await getTransaction(ctx, b.id)).not.toBeNull();
   });
 });
 

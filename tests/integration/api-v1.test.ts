@@ -308,6 +308,50 @@ describe('POST /api/v1/lancamentos', () => {
     expect((await res.json()).transaction).toMatchObject({ author_user_id: w1.memberId, category: { name: 'Freelance' } });
   });
 
+  it('possible_duplicate_of (§5.4): extrato já importado ⇒ cria mesmo assim e aponta o candidato', async () => {
+    const [imported] = await db
+      .insert(transactions)
+      .values({
+        walletId: w1.walletId,
+        accountId: w1.nubankId,
+        createdByUserId: w1.ownerId,
+        type: 'expense',
+        amountCents: 31_337,
+        occurredOn: '2026-01-10',
+        description: 'COMPRA RESTAURANTE',
+        source: 'import_ofx',
+        fitid: 'FIT-API-DUP-1',
+      })
+      .returning();
+
+    const res = await post(
+      { type: 'expense', amount_cents: 31_337, description: 'jantar', account: 'Nubank', occurred_on: '2026-01-11' },
+      { 'idempotency-key': 'dup-1' },
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.transaction.id).not.toBe(imported!.id);
+    expect(body.possible_duplicate_of).toEqual({
+      id: imported!.id,
+      occurred_on: '2026-01-10',
+      amount_cents: 31_337,
+      amount: '313.37',
+      source: 'import_ofx',
+    });
+
+    // Repetição idempotente não recalcula o aviso.
+    const again = await post(
+      { type: 'expense', amount_cents: 31_337, description: 'jantar', account: 'Nubank', occurred_on: '2026-01-11' },
+      { 'idempotency-key': 'dup-1' },
+    );
+    expect(again.status).toBe(200);
+    expect((await again.json()).possible_duplicate_of).toBeNull();
+
+    // Sem candidato ⇒ null.
+    const fresh = await post({ type: 'expense', amount_cents: 31_338, description: 'outro' }, { 'idempotency-key': 'dup-2' });
+    expect((await fresh.json()).possible_duplicate_of).toBeNull();
+  });
+
   it('mesma Idempotency-Key em outra carteira cria lançamento separado (isolamento)', async () => {
     const res = await post({ type: 'expense', amount: '5', description: 'x' }, { 'idempotency-key': 'wamid.1' }, w2Key);
     expect(res.status).toBe(201);

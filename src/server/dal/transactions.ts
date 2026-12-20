@@ -1,18 +1,23 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { categories, financialAccounts, transactions, users } from '@/server/db/schema';
+import { checkPossibleDuplicate } from '@/server/import/dedup';
 import { getDefaultAccount } from './accounts';
-import type { NewTransactionInput, Transaction, WalletContext } from './context';
+import type { NewTransactionInput, PossibleDuplicate, Transaction, WalletContext } from './context';
 
 /**
- * CRUD de "Lançamentos" (§2.2 `transactions`, §3 do plano — T2.2, dono
- * único deste arquivo). Implementa a assinatura `createTransaction`
- * definida em T1.1 (`dal/context.ts`, que reexporta a partir daqui).
+ * CRUD de "Lançamentos" (§2.2 `transactions`, §3 do plano — T2.2). Implementa
+ * a assinatura `createTransaction` definida em T1.1 (`dal/context.ts`, que
+ * reexporta a partir daqui).
  *
- * NÃO chama `checkPossibleDuplicate` (§5.4) — isso é tarefa de T2.5, a
- * única autorizada a editar este arquivo depois de T2.2/T2.3/T2.4
- * terminarem (ver §8 do plano, Onda 2.5).
+ * Verificação inversa de duplicidade (§5.4, T2.5): `createTransaction` chama
+ * `checkPossibleDuplicate` e devolve `possibleDuplicateOf` sem bloquear a
+ * criação; `mergeDuplicateTransaction` é a ação explícita "Mesclar" da UI.
+ * Decisão de escopo: a busca casa contra QUALQUER origem não reconciliada
+ * (manual × manual inclusive), não só `import_*` como no texto original do
+ * §5.4 — é o comportamento do motor (correção B2) e é o mais seguro: o aviso
+ * nunca bloqueia nada, então um falso positivo custa só um clique.
  *
  * Convenção de transferências (sem alterar o schema, fora de escopo desta
  * tarefa): uma transferência é sempre DUAS linhas `type='transfer'` com o
@@ -231,11 +236,17 @@ async function assertCategoryBelongsToWallet(
  * Idempotência por `external_id` é garantida pelo UNIQUE parcial do banco —
  * esta função NÃO engole o conflito (deixa o erro propagar); quem chama com
  * uma `Idempotency-Key` (API v1, T2.3) decide o que fazer com a violação.
+ *
+ * §5.4: antes de inserir, procura um possível duplicado (mesmo tipo/valor,
+ * ±3 dias, não reconciliado). Não bloqueia — se achar, o lançamento é criado
+ * do mesmo jeito e o retorno ganha `possibleDuplicateOf`. O retorno continua
+ * sendo um `Transaction` (campo extra opcional), então quem só usa a linha
+ * criada não precisa mudar.
  */
 export async function createTransaction(
   ctx: WalletContext,
   input: NewTransactionInput,
-): Promise<Transaction> {
+): Promise<CreatedTransaction> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new Error('O valor do lançamento precisa ser maior que zero.');
   }
@@ -257,6 +268,17 @@ export async function createTransaction(
   if (input.categoryId) {
     await assertCategoryBelongsToWallet(ctx, input.categoryId);
   }
+
+  // Roda antes do insert: dispensa `excludeTransactionId` e não precisa de
+  // conexão paralela (pode estar dentro de `ctx.db.transaction`, ex.: bills).
+  const possibleDuplicateOf = await checkPossibleDuplicate(ctx, {
+    accountId,
+    accountInferred,
+    type: input.type,
+    amountCents: input.amountCents,
+    occurredOn: input.occurredOn,
+    description: input.description,
+  });
 
   const [row] = await ctx.db
     .insert(transactions)
@@ -282,7 +304,73 @@ export async function createTransaction(
     })
     .returning();
   if (!row) throw new Error('Falha ao criar lançamento.');
-  return row;
+  return possibleDuplicateOf ? { ...row, possibleDuplicateOf } : row;
+}
+
+/** Retorno de `createTransaction`: a linha criada + possível duplicado (§5.4), se houver. */
+export type CreatedTransaction = Transaction & { possibleDuplicateOf?: PossibleDuplicate };
+
+/**
+ * Ação explícita "Mesclar" (§5.4): o lançamento recém-criado (`newId`) é o
+ * mesmo que um já existente (`existingId`). Mantém o existente — que pode
+ * carregar `fitid`/`import_fingerprint` de um extrato e por isso não deve
+ * sumir — completando só o que lhe falta (categoria, notas, conta real no
+ * lugar de uma inferida) com os dados do novo; depois faz soft delete do novo.
+ * Exige mesmo tipo e valor (a mesma regra da busca) para não virar um
+ * "apagar qualquer coisa" disfarçado.
+ */
+export async function mergeDuplicateTransaction(
+  ctx: WalletContext,
+  newId: string,
+  existingId: string,
+): Promise<Transaction> {
+  if (newId === existingId) throw new Error('Não é possível mesclar um lançamento com ele mesmo.');
+  return ctx.db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.walletId, ctx.walletId),
+          isNull(transactions.deletedAt),
+          inArray(transactions.id, [newId, existingId]),
+        ),
+      )
+      .for('update');
+    const created = rows.find((r) => r.id === newId);
+    const existing = rows.find((r) => r.id === existingId);
+    if (!created || !existing) throw new Error('Lançamento não encontrado.');
+    if (created.type === 'transfer' || existing.type === 'transfer') {
+      throw new Error('Transferências não podem ser mescladas.');
+    }
+    if (created.type !== existing.type || created.amountCents !== existing.amountCents) {
+      throw new Error('Só é possível mesclar lançamentos do mesmo tipo e valor.');
+    }
+
+    const values: Partial<typeof transactions.$inferInsert> = {};
+    if (!existing.categoryId && created.categoryId) values.categoryId = created.categoryId;
+    if (!existing.notes && created.notes) values.notes = created.notes;
+    if (existing.accountInferred && !created.accountInferred) {
+      values.accountId = created.accountId;
+      values.accountInferred = false;
+    }
+
+    let kept = existing;
+    if (Object.keys(values).length > 0) {
+      const [updated] = await tx
+        .update(transactions)
+        .set(values)
+        .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, existing.id)))
+        .returning();
+      if (!updated) throw new Error('Lançamento não encontrado.');
+      kept = updated;
+    }
+    await tx
+      .update(transactions)
+      .set({ deletedAt: new Date() })
+      .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, created.id)));
+    return kept;
+  });
 }
 
 export interface TransactionPatch {

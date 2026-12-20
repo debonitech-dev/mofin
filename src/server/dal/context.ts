@@ -154,12 +154,8 @@ export interface PossibleDuplicate {
  */
 export { createTransaction } from './transactions';
 
-/** Implementação: T2.4 (motor de dedup). Retorna `null` até lá. */
-export async function checkPossibleDuplicate(
-  ctx: WalletContext,
-  candidate: DuplicateCandidate,
-): Promise<PossibleDuplicate | null> {
-  void ctx;
-  void candidate;
-  return null;
-}
+/**
+ * Implementação real: `server/import/dedup.ts` (T2.4), chamada por
+ * `dal/transactions.ts` (T2.5). Os tipos `DuplicateCandidate`/`PossibleDuplicate`
+ * acima são o contrato compartilhado; esta função não é reexportada daqui.
+ */

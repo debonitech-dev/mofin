@@ -4,11 +4,12 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { parseBRL } from '@/lib/money';
-import { requireWalletContext } from '@/server/dal/context';
+import { requireWalletContext, type PossibleDuplicate } from '@/server/dal/context';
 import {
   createTransaction,
   createTransfer,
   getTransfer,
+  mergeDuplicateTransaction,
   softDeleteTransaction,
   updateTransaction,
   updateTransfer,
@@ -58,7 +59,9 @@ const entrySchema = z.object({
 });
 
 export type TransactionFormState =
-  { status: 'idle' } | { status: 'error'; message: string } | { status: 'ok'; id: string };
+  | { status: 'idle' }
+  | { status: 'error'; message: string }
+  | { status: 'ok'; id: string; possibleDuplicate?: PossibleDuplicate };
 
 function entryFromForm(formData: FormData) {
   return {
@@ -99,13 +102,48 @@ export async function createTransactionAction(
     });
     revalidatePath('/lancamentos');
     revalidatePath('/contas');
-    return { status: 'ok', id: created.id };
+    return created.possibleDuplicateOf
+      ? { status: 'ok', id: created.id, possibleDuplicate: created.possibleDuplicateOf }
+      : { status: 'ok', id: created.id };
   } catch (error) {
     return {
       status: 'error',
       message: error instanceof Error ? error.message : 'Não foi possível criar o lançamento.',
     };
   }
+}
+
+/**
+ * "Mesclar" (§5.4): descarta o lançamento recém-criado e mantém o existente
+ * (completado com categoria/notas/conta do novo, se faltarem). "Manter os
+ * dois" não precisa de action — é só não chamar esta.
+ */
+export async function mergeTransactionAction(
+  newTransactionId: string,
+  existingTransactionId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const ctx = await requireWalletContext();
+  const ids = z.object({ newId: z.uuid(), existingId: z.uuid() }).safeParse({
+    newId: newTransactionId,
+    existingId: existingTransactionId,
+  });
+  if (!ids.success) return { ok: false, message: 'Lançamento não encontrado.' };
+
+  const limited = await writeLimiter.limit(`user:${ctx.userId}`);
+  if (!limited.success)
+    return { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' };
+
+  try {
+    await mergeDuplicateTransaction(ctx, ids.data.newId, ids.data.existingId);
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : 'Não foi possível mesclar os lançamentos.',
+    };
+  }
+  revalidatePath('/lancamentos');
+  revalidatePath('/contas');
+  return { ok: true };
 }
 
 const updateEntrySchema = entrySchema.extend({ id: z.uuid() });

@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { financialAccounts, users, wallets } from '@/server/db/schema';
 import {
-  checkPossibleDuplicate,
   createTestWalletContext,
   createTransaction,
   loadWalletContextForUser,
@@ -41,7 +40,7 @@ describe('dal/context', () => {
     expect(ctx.db).toBe(db);
   });
 
-  it('createTransaction (T2.2) cria o lançamento de verdade; checkPossibleDuplicate (T2.5) ainda retorna null', async () => {
+  it('createTransaction (T2.2) cria o lançamento de verdade', async () => {
     const [wallet] = await db.insert(wallets).values({ name: 'Carteira de teste' }).returning();
     const [user] = await db
       .insert(users)
@@ -66,15 +65,5 @@ describe('dal/context', () => {
       accountInferred: true,
       amountCents: 100,
     });
-
-    expect(
-      await checkPossibleDuplicate(ctx, {
-        accountId: account!.id,
-        type: 'expense',
-        amountCents: 100,
-        occurredOn: '2026-12-20',
-        description: 'x',
-      }),
-    ).toBeNull();
   });
 });

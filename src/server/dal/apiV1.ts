@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'driz
 import { similarity } from '@/lib/text';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import { bills, budgets, categories, financialAccounts, transactions, users } from '@/server/db/schema';
-import type { WalletContext } from './context';
+import type { PossibleDuplicate, WalletContext } from './context';
 // Implementação de T2.2 (contrato fixado em T1.1) — não editar daqui.
 import { createTransaction, type NewTransactionInput, type Transaction } from './transactions';
 
@@ -255,13 +255,19 @@ export type CreateApiTransactionInput = Omit<NewTransactionInput, 'source' | 'ap
 /**
  * Cria um lançamento de origem `whatsapp` de forma idempotente pela
  * Idempotency-Key. `created=false` ⇒ repetição: devolve o existente.
+ * `possibleDuplicateOf` (§5.4) só é calculado na criação; numa repetição
+ * vem `null` (o aviso já foi entregue na primeira resposta).
  */
 export async function createApiTransaction(
   ctx: WalletContext,
   input: CreateApiTransactionInput,
-): Promise<{ created: boolean; transaction: ApiTransactionView }> {
+): Promise<{
+  created: boolean;
+  transaction: ApiTransactionView;
+  possibleDuplicateOf: PossibleDuplicate | null;
+}> {
   const existing = await findApiTransactionByExternalId(ctx, input.externalId);
-  if (existing) return { created: false, transaction: existing };
+  if (existing) return { created: false, transaction: existing, possibleDuplicateOf: null };
 
   const { authorUserId, externalId, ...rest } = input;
   const authorCtx: WalletContext = authorUserId ? { ...ctx, userId: authorUserId } : ctx;
@@ -274,12 +280,12 @@ export async function createApiTransaction(
     });
     const view = await getTransactionView(ctx, created.id);
     if (!view) throw new Error('Lançamento criado não encontrado.');
-    return { created: true, transaction: view };
+    return { created: true, transaction: view, possibleDuplicateOf: created.possibleDuplicateOf ?? null };
   } catch (error) {
     // Corrida entre duas requisições com a mesma chave: a 2ª bate no UNIQUE.
     if (isUniqueViolation(error)) {
       const raced = await findApiTransactionByExternalId(ctx, externalId);
-      if (raced) return { created: false, transaction: raced };
+      if (raced) return { created: false, transaction: raced, possibleDuplicateOf: null };
     }
     throw error;
   }

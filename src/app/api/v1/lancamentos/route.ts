@@ -13,7 +13,7 @@ import {
   todayIso,
   zodErrorMessage,
 } from '@/server/api/schemas';
-import { serializeBudget, serializeTransaction } from '@/server/api/serialize';
+import { serializeBudget, serializePossibleDuplicate, serializeTransaction } from '@/server/api/serialize';
 import {
   type CategoryRef,
   createApiTransaction,
@@ -106,7 +106,7 @@ export const POST = apiRoute('v1.lancamentos.create', 'transactions:write', asyn
     return apiError(422, 'author_not_found', 'author_user_id não pertence à carteira.');
   }
 
-  const { created, transaction } = await createApiTransaction(ctx, {
+  const { created, transaction, possibleDuplicateOf } = await createApiTransaction(ctx, {
     type: body.type,
     amountCents,
     occurredOn,
@@ -136,8 +136,8 @@ export const POST = apiRoute('v1.lancamentos.create', 'transactions:write', asyn
       category_status: transaction.category ? 'matched' : 'needs_review',
       category_suggestions: transaction.category ? [] : suggestions,
       budget,
-      // Preenchido pela verificação inversa de duplicidade (T2.5 / §5.4).
-      possible_duplicate_of: null,
+      // Verificação inversa de duplicidade (§5.4): não bloqueia, só avisa.
+      possible_duplicate_of: serializePossibleDuplicate(possibleDuplicateOf),
     },
     created ? 201 : 200,
   );
