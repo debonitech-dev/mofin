@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { users, wallets } from '@/server/db/schema';
+import { financialAccounts, users, wallets } from '@/server/db/schema';
 import {
   checkPossibleDuplicate,
   createTestWalletContext,
@@ -27,7 +27,10 @@ describe('dal/context', () => {
   });
 
   it('loadWalletContextForUser retorna null para usuário sem carteira ou inexistente', async () => {
-    const [user] = await db.insert(users).values({ email: 'sem-carteira@example.test' }).returning();
+    const [user] = await db
+      .insert(users)
+      .values({ email: 'sem-carteira@example.test' })
+      .returning();
     expect(await loadWalletContextForUser(db, user!.id)).toBeNull();
     expect(await loadWalletContextForUser(db, '00000000-0000-0000-0000-000000000000')).toBeNull();
   });
@@ -38,20 +41,35 @@ describe('dal/context', () => {
     expect(ctx.db).toBe(db);
   });
 
-  it('contratos da Onda 2: createTransaction ainda não implementado, checkPossibleDuplicate retorna null', async () => {
-    const ctx = createTestWalletContext({ db, walletId: 'w', userId: 'u' });
-    await expect(
-      createTransaction(ctx, {
-        type: 'expense',
-        amountCents: 100,
-        occurredOn: '2026-12-20',
-        description: 'x',
-        source: 'manual',
-      }),
-    ).rejects.toThrow('not implemented — T2.2');
+  it('createTransaction (T2.2) cria o lançamento de verdade; checkPossibleDuplicate (T2.5) ainda retorna null', async () => {
+    const [wallet] = await db.insert(wallets).values({ name: 'Carteira de teste' }).returning();
+    const [user] = await db
+      .insert(users)
+      .values({ email: 'autor@example.test', walletId: wallet!.id, role: 'owner' })
+      .returning();
+    const [account] = await db
+      .insert(financialAccounts)
+      .values({ walletId: wallet!.id, name: 'Carteira', type: 'checking', isDefault: true })
+      .returning();
+
+    const ctx = createTestWalletContext({ db, walletId: wallet!.id, userId: user!.id });
+    const created = await createTransaction(ctx, {
+      type: 'expense',
+      amountCents: 100,
+      occurredOn: '2026-12-20',
+      description: 'x',
+      source: 'manual',
+    });
+    expect(created).toMatchObject({
+      walletId: wallet!.id,
+      accountId: account!.id,
+      accountInferred: true,
+      amountCents: 100,
+    });
+
     expect(
       await checkPossibleDuplicate(ctx, {
-        accountId: 'a',
+        accountId: account!.id,
         type: 'expense',
         amountCents: 100,
         occurredOn: '2026-12-20',

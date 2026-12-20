@@ -1,0 +1,203 @@
+"use client";
+
+import { Check, Copy, KeyRound, TriangleAlert } from "lucide-react";
+import { useActionState, useState, useTransition } from "react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  createApiKeyAction,
+  revokeApiKeyAction,
+  type CreateApiKeyState,
+} from "@/server/actions/apiKeys";
+
+export type ApiKeyRow = {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  /** Nome do dono quando a chave é de outro membro (só o owner vê). */
+  ownerName: string | null;
+  isOwn: boolean;
+  lastUsedAt: string | null;
+  createdAt: string;
+  revokedAt: string | null;
+  expiresAt: string | null;
+};
+
+const SCOPE_OPTIONS = [
+  { value: "transactions:write", label: "Lançar despesas/receitas", defaultChecked: true },
+  { value: "transactions:read", label: "Consultar lançamentos", defaultChecked: true },
+  { value: "reports:read", label: "Consultar resumos e orçamentos", defaultChecked: true },
+  { value: "bills:read", label: "Consultar contas a pagar", defaultChecked: false },
+  { value: "bills:write", label: "Marcar contas a pagar como pagas", defaultChecked: false },
+] as const;
+
+const dateFormatter = new Intl.DateTimeFormat("pt-BR", {
+  dateStyle: "short",
+  timeStyle: "short",
+  timeZone: "America/Sao_Paulo",
+});
+
+function formatDate(iso: string | null): string {
+  return iso ? dateFormatter.format(new Date(iso)) : "nunca";
+}
+
+const initialState: CreateApiKeyState = { status: "idle" };
+
+export function ApiKeysManager({ keys, isOwner }: { keys: ApiKeyRow[]; isOwner: boolean }) {
+  const [state, formAction, creating] = useActionState(createApiKeyAction, initialState);
+  // Esconde o painel da chave recém-criada quando o usuário confirma que copiou.
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const newKey = state.status === "created" && state.plaintext !== dismissedKey ? state : null;
+
+  const active = keys.filter((k) => !k.revokedAt);
+  const revoked = keys.filter((k) => k.revokedAt);
+
+  return (
+    <div className="space-y-6">
+      {newKey ? (
+        <NewKeyPanel plaintext={newKey.plaintext} name={newKey.name} onDone={() => setDismissedKey(newKey.plaintext)} />
+      ) : null}
+
+      <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+        <h2 className="text-sm font-semibold">Gerar nova chave</h2>
+        <form action={formAction} className="space-y-3">
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">Nome</span>
+            <input
+              name="name"
+              required
+              maxLength={60}
+              placeholder="Ex.: Meu assistente de WhatsApp"
+              className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+          </label>
+          <fieldset className="space-y-2 text-sm">
+            <legend className="mb-1 font-medium">Permissões</legend>
+            {SCOPE_OPTIONS.map((s) => (
+              <label key={s.value} className="flex items-center gap-2">
+                <input type="checkbox" name="scopes" value={s.value} defaultChecked={s.defaultChecked} className="size-4" />
+                <span>{s.label}</span>
+                <code className="text-xs text-muted-foreground">{s.value}</code>
+              </label>
+            ))}
+          </fieldset>
+          {state.status === "error" ? (
+            <p role="alert" className="text-sm text-destructive">
+              {state.message}
+            </p>
+          ) : null}
+          <Button type="submit" disabled={creating}>
+            <KeyRound aria-hidden="true" />
+            {creating ? "Gerando…" : "Gerar chave"}
+          </Button>
+        </form>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold">{isOwner ? "Chaves da carteira" : "Minhas chaves"}</h2>
+        {active.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nenhuma chave ativa.</p>
+        ) : (
+          <ul className="space-y-2">
+            {active.map((k) => (
+              <KeyItem key={k.id} item={k} />
+            ))}
+          </ul>
+        )}
+        {revoked.length > 0 ? (
+          <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Revogadas ({revoked.length})</summary>
+            <ul className="mt-2 space-y-2">
+              {revoked.map((k) => (
+                <KeyItem key={k.id} item={k} />
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+function NewKeyPanel({ plaintext, name, onDone }: { plaintext: string; name: string; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(plaintext);
+      setCopied(true);
+    } catch {
+      toast.error("Não foi possível copiar. Selecione o texto e copie manualmente.");
+    }
+  }
+
+  return (
+    <section
+      role="alert"
+      className="space-y-3 rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4"
+      data-testid="new-api-key"
+    >
+      <div className="flex items-start gap-2">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+        <div className="space-y-1 text-sm">
+          <p className="font-semibold">Copie agora — esta chave não será mostrada de novo.</p>
+          <p className="text-muted-foreground">
+            Chave “{name}”. Cole-a apenas no cofre seguro do seu assistente. Não envie por chat, e-mail ou print.
+          </p>
+        </div>
+      </div>
+      <code className="block break-all rounded-lg border border-border bg-background p-3 font-mono text-xs select-all">
+        {plaintext}
+      </code>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={copy}>
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          {copied ? "Copiada" : "Copiar"}
+        </Button>
+        <Button type="button" onClick={onDone}>
+          Já copiei, fechar
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function KeyItem({ item }: { item: ApiKeyRow }) {
+  const [pending, startTransition] = useTransition();
+
+  function revoke() {
+    const who = item.isOwn ? "" : ` de ${item.ownerName}`;
+    if (!window.confirm(`Revogar a chave “${item.name}”${who}? O assistente que a usa para de funcionar na hora.`)) {
+      return;
+    }
+    startTransition(async () => {
+      const result = await revokeApiKeyAction(item.id);
+      if (result.ok) toast.success("Chave revogada.");
+      else toast.error(result.message ?? "Não foi possível revogar.");
+    });
+  }
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm">
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-medium">
+          {item.name}
+          {item.ownerName ? <span className="font-normal text-muted-foreground"> · {item.ownerName}</span> : null}
+        </p>
+        <p className="font-mono text-xs text-muted-foreground">{item.prefix}…</p>
+        <p className="text-xs text-muted-foreground">
+          Último uso: {formatDate(item.lastUsedAt)} · Criada em {formatDate(item.createdAt)}
+          {item.revokedAt ? ` · Revogada em ${formatDate(item.revokedAt)}` : ""}
+        </p>
+        <p className="text-xs text-muted-foreground">{item.scopes.join(", ")}</p>
+      </div>
+      {item.revokedAt ? null : (
+        <Button type="button" variant="destructive" size="sm" onClick={revoke} disabled={pending}>
+          {pending ? "Revogando…" : "Revogar"}
+        </Button>
+      )}
+    </li>
+  );
+}

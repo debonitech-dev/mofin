@@ -57,3 +57,6 @@ next-env.d.ts
 # oh-my-claudecode operational state (.omc/skills/** is the committable exception)
 .omc/*
 !.omc/skills
+
+.vercel
+.env*

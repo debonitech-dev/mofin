@@ -2,25 +2,48 @@ import { Suspense, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/app-header";
 import { BottomNav } from "@/components/nav";
+// Importar o módulo de auth registra o resolver de sessão usado por
+// requireWalletContext() (sem ele o DAL fica fail-closed).
+import "@/server/auth";
+import { requireWalletContext } from "@/server/dal/context";
+import { getWalletSummary } from "@/server/dal/members";
 
 /**
  * Shell das rotas autenticadas (dashboard, lançamentos, contas, etc.).
  *
- * MOCK TEMPORÁRIO: a sessão/carteira real (`requireWalletContext`) é da
- * T2.1. Até lá, usa um contexto fixo só para a navegação funcionar — não
- * há autenticação de verdade aqui.
+ * Exige sessão + carteira via DAL (§4.5): sem sessão ⇒ /login; sem carteira
+ * ⇒ /onboarding. Com `cacheComponents`, o acesso à sessão fica dentro de
+ * <Suspense>; as páginas filhas só são renderizadas depois do gate.
  */
-const MOCK_WALLET = { name: "Carteira da família" };
+async function AuthenticatedShell({ children }: { children: ReactNode }) {
+  const ctx = await requireWalletContext();
+  const wallet = await getWalletSummary(ctx);
+
+  return (
+    <>
+      <AppHeader walletName={wallet.name} />
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-24 md:pb-10">{children}</main>
+      <Suspense fallback={<div className="safe-bottom fixed inset-x-0 bottom-0 z-40 h-16 border-t border-border bg-card md:hidden" />}>
+        <BottomNav />
+      </Suspense>
+    </>
+  );
+}
+
+function ShellFallback() {
+  return (
+    <>
+      <div className="h-14 border-b border-border" />
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4" aria-busy="true" />
+    </>
+  );
+}
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-full flex-col">
-      <AppHeader walletName={MOCK_WALLET.name} />
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-24 md:pb-10">
-        {children}
-      </main>
-      <Suspense fallback={<div className="safe-bottom fixed inset-x-0 bottom-0 z-40 h-16 border-t border-border bg-card md:hidden" />}>
-        <BottomNav />
+      <Suspense fallback={<ShellFallback />}>
+        <AuthenticatedShell>{children}</AuthenticatedShell>
       </Suspense>
     </div>
   );

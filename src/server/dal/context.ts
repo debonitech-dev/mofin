@@ -53,7 +53,10 @@ export function registerSessionUserResolver(resolver: SessionUserResolver): void
  * Carrega o contexto de carteira de um usuário a partir do banco. Retorna
  * `null` se o usuário não existe ou não pertence a nenhuma carteira.
  */
-export async function loadWalletContextForUser(db: Database, userId: string): Promise<WalletContext | null> {
+export async function loadWalletContextForUser(
+  db: Database,
+  userId: string,
+): Promise<WalletContext | null> {
   const [row] = await db
     .select({ id: users.id, walletId: users.walletId, role: users.role })
     .from(users)
@@ -144,12 +147,12 @@ export interface PossibleDuplicate {
   source: Transaction['source'];
 }
 
-/** Implementação: T2.2 (`dal/transactions.ts`). */
-export async function createTransaction(ctx: WalletContext, input: NewTransactionInput): Promise<Transaction> {
-  void ctx;
-  void input;
-  throw new Error('not implemented — T2.2');
-}
+/**
+ * Implementação real: `dal/transactions.ts` (T2.2). Reexportada aqui porque
+ * o contrato de tipos (T1.1) e os consumidores de outras ondas (T2.3, T2.4,
+ * T3.6) importam `createTransaction` a partir deste módulo.
+ */
+export { createTransaction } from './transactions';
 
 /** Implementação: T2.4 (motor de dedup). Retorna `null` até lá. */
 export async function checkPossibleDuplicate(

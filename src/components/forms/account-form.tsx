@@ -1,0 +1,118 @@
+'use client';
+
+import { useActionState, useEffect } from 'react';
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  createAccountAction,
+  updateAccountAction,
+  type AccountFormState,
+} from '@/server/actions/accounts';
+
+const ACCOUNT_TYPES = [
+  { value: 'checking', label: 'Conta corrente' },
+  { value: 'savings', label: 'Poupança' },
+  { value: 'cash', label: 'Dinheiro' },
+  { value: 'credit_card', label: 'Cartão de crédito' },
+  { value: 'investment', label: 'Investimento' },
+  { value: 'other', label: 'Outra' },
+] as const;
+
+export type AccountFormValues = {
+  id?: string;
+  name?: string;
+  type?: (typeof ACCOUNT_TYPES)[number]['value'];
+  isDefault?: boolean;
+  color?: string | null;
+};
+
+const initialState: AccountFormState = { status: 'idle' };
+
+export function AccountForm({
+  defaultValues,
+  onSuccess,
+}: {
+  defaultValues?: AccountFormValues;
+  onSuccess?: () => void;
+}) {
+  const isEdit = Boolean(defaultValues?.id);
+  const action = isEdit ? updateAccountAction : createAccountAction;
+  const [state, formAction, pending] = useActionState(action, initialState);
+
+  useEffect(() => {
+    if (state.status === 'ok') {
+      toast.success(isEdit ? 'Conta atualizada.' : 'Conta criada.');
+      onSuccess?.();
+    }
+  }, [state, isEdit, onSuccess]);
+
+  return (
+    <form action={formAction} className="space-y-3">
+      {isEdit ? <input type="hidden" name="id" value={defaultValues!.id} /> : null}
+
+      <div className="space-y-1">
+        <Label htmlFor="name">Nome</Label>
+        <Input
+          id="name"
+          name="name"
+          required
+          maxLength={80}
+          defaultValue={defaultValues?.name}
+          placeholder="Ex.: Nubank"
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="type">Tipo</Label>
+        <select
+          id="type"
+          name="type"
+          required
+          defaultValue={defaultValues?.type ?? 'checking'}
+          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        >
+          {ACCOUNT_TYPES.map((t) => (
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {isEdit ? null : (
+        <div className="space-y-1">
+          <Label htmlFor="initialBalance">Saldo inicial</Label>
+          <Input
+            id="initialBalance"
+            name="initialBalance"
+            inputMode="decimal"
+            placeholder="R$ 0,00"
+          />
+        </div>
+      )}
+
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          name="isDefault"
+          defaultChecked={defaultValues?.isDefault}
+          className="size-4"
+        />
+        Conta padrão (usada quando o WhatsApp não informa a conta)
+      </label>
+
+      {state.status === 'error' ? (
+        <p role="alert" className="text-sm text-destructive">
+          {state.message}
+        </p>
+      ) : null}
+
+      <Button type="submit" disabled={pending} className="w-full">
+        {pending ? 'Salvando…' : isEdit ? 'Salvar alterações' : 'Criar conta'}
+      </Button>
+    </form>
+  );
+}

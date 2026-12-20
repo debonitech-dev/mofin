@@ -1,0 +1,401 @@
+import { and, eq } from 'drizzle-orm';
+import { NextRequest } from 'next/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { apiKeys, bills, budgets, categories, financialAccounts, transactions, users, wallets } from '@/server/db/schema';
+import { seedDefaultCategories } from '@/server/db/seed/categories';
+import { InMemoryRateLimiter } from '@/server/security/ratelimit';
+import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
+
+const { createApiKey, listApiKeys, revokeApiKey, hashApiKey } = await import('@/server/dal/apiKeys');
+const { createTestWalletContext } = await import('@/server/dal/context');
+const { setApiRuntimeForTests } = await import('@/server/api/bearer');
+const health = await import('@/app/api/v1/health/route');
+const lancamentos = await import('@/app/api/v1/lancamentos/route');
+const resumo = await import('@/app/api/v1/resumo/route');
+const pendencias = await import('@/app/api/v1/pendencias/route');
+const billRoute = await import('@/app/api/v1/bills/[id]/route');
+const { todayIso } = await import('@/server/api/schemas');
+
+let db: TestDb;
+let invalidLimiter: InMemoryRateLimiter;
+let minuteLimiter: InMemoryRateLimiter;
+
+const w1 = { walletId: '', ownerId: '', memberId: '', defaultAccountId: '', nubankId: '', mercadoId: '' };
+const w2 = { walletId: '', ownerId: '', accountId: '' };
+let ownerKey = '';
+let memberReadOnlyKey = '';
+let w2Key = '';
+
+const BASE = 'http://localhost/api/v1';
+const noParams = { params: Promise.resolve({}) } as { params: Promise<Record<string, never>> };
+
+function req(path: string, init: { method?: string; key?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { ...(init.headers ?? {}) };
+  if (init.key) headers.authorization = `Bearer ${init.key}`;
+  if (init.body !== undefined) headers['content-type'] = 'application/json';
+  return new NextRequest(`${BASE}${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+}
+
+beforeAll(async () => {
+  process.env.API_KEY_PEPPER = 'test-pepper-not-a-real-secret';
+  db = await createMigratedTestDb();
+
+  const [wallet1] = await db.insert(wallets).values({ name: 'W1' }).returning();
+  w1.walletId = wallet1!.id;
+  const [owner] = await db.insert(users).values({ email: 'owner@w1.test', name: 'Ana', walletId: w1.walletId, role: 'owner' }).returning();
+  const [member] = await db.insert(users).values({ email: 'member@w1.test', name: 'Bia', walletId: w1.walletId, role: 'member' }).returning();
+  w1.ownerId = owner!.id;
+  w1.memberId = member!.id;
+  await seedDefaultCategories(db, w1.walletId);
+  const [def] = await db.insert(financialAccounts).values({ walletId: w1.walletId, name: 'Carteira', type: 'cash', isDefault: true }).returning();
+  const [nu] = await db.insert(financialAccounts).values({ walletId: w1.walletId, name: 'Nubank', type: 'credit_card' }).returning();
+  w1.defaultAccountId = def!.id;
+  w1.nubankId = nu!.id;
+  const [mercado] = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.walletId, w1.walletId), eq(categories.nameNormalized, 'mercado')));
+  w1.mercadoId = mercado!.id;
+
+  const [wallet2] = await db.insert(wallets).values({ name: 'W2' }).returning();
+  w2.walletId = wallet2!.id;
+  const [owner2] = await db.insert(users).values({ email: 'owner@w2.test', walletId: w2.walletId, role: 'owner' }).returning();
+  w2.ownerId = owner2!.id;
+  await seedDefaultCategories(db, w2.walletId);
+  const [acc2] = await db.insert(financialAccounts).values({ walletId: w2.walletId, name: 'Banco W2', type: 'checking', isDefault: true }).returning();
+  w2.accountId = acc2!.id;
+
+  const ownerCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.ownerId, role: 'owner' });
+  const memberCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.memberId, role: 'member' });
+  const w2Ctx = createTestWalletContext({ db, walletId: w2.walletId, userId: w2.ownerId, role: 'owner' });
+  ownerKey = (
+    await createApiKey(ownerCtx, {
+      name: 'Assistente Ana',
+      scopes: ['transactions:write', 'transactions:read', 'reports:read', 'bills:read', 'bills:write'],
+    })
+  ).plaintext;
+  memberReadOnlyKey = (await createApiKey(memberCtx, { name: 'Assistente Bia', scopes: ['transactions:read'] })).plaintext;
+  w2Key = (
+    await createApiKey(w2Ctx, { name: 'W2', scopes: ['transactions:write', 'transactions:read', 'bills:write', 'bills:read'] })
+  ).plaintext;
+}, 60_000);
+
+beforeEach(() => {
+  invalidLimiter = new InMemoryRateLimiter({ limit: 10, window: '15 m' });
+  minuteLimiter = new InMemoryRateLimiter({ limit: 60, window: '1 m' });
+  setApiRuntimeForTests({
+    db,
+    invalidBearerLimiter: invalidLimiter,
+    keyMinuteLimiter: minuteLimiter,
+    keyDayLimiter: new InMemoryRateLimiter({ limit: 2000, window: '1 d' }),
+  });
+});
+
+afterAll(() => setApiRuntimeForTests(null));
+
+describe('chaves de API (dal/apiKeys)', () => {
+  it('armazena só o HMAC e o prefixo — nunca a chave em claro', async () => {
+    const rows = await db.select().from(apiKeys).where(eq(apiKeys.walletId, w1.walletId));
+    for (const r of rows) {
+      expect(r.keyHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(r)).not.toContain(ownerKey);
+    }
+    expect(rows.some((r) => r.keyHash === hashApiKey(ownerKey))).toBe(true);
+    expect(ownerKey).toMatch(/^fin_live_[A-Za-z0-9_-]{43}$/);
+    expect(ownerKey.startsWith(rows.find((r) => r.keyHash === hashApiKey(ownerKey))!.prefix)).toBe(true);
+  });
+
+  it('membro lista só as próprias chaves; owner vê todas da carteira (sem hash)', async () => {
+    const memberCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.memberId, role: 'member' });
+    const ownerCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.ownerId, role: 'owner' });
+    const mine = await listApiKeys(memberCtx);
+    expect(mine.every((k) => k.userId === w1.memberId)).toBe(true);
+    const all = await listApiKeys(ownerCtx);
+    expect(new Set(all.map((k) => k.userId))).toEqual(new Set([w1.ownerId, w1.memberId]));
+    expect(JSON.stringify(all)).not.toMatch(/keyHash|key_hash/);
+  });
+
+  it('membro não revoga chave de outro; owner revoga a de qualquer membro; outra carteira nunca', async () => {
+    const memberCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.memberId, role: 'member' });
+    const ownerCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.ownerId, role: 'owner' });
+    const w2Ctx = createTestWalletContext({ db, walletId: w2.walletId, userId: w2.ownerId, role: 'owner' });
+    const { apiKey: target } = await createApiKey(memberCtx, { name: 'temp', scopes: ['reports:read'] });
+    const { apiKey: ownerTemp } = await createApiKey(ownerCtx, { name: 'temp-owner', scopes: ['reports:read'] });
+
+    expect(await revokeApiKey(memberCtx, ownerTemp.id)).toBe(false);
+    expect(await revokeApiKey(w2Ctx, target.id)).toBe(false);
+    expect(await revokeApiKey(ownerCtx, target.id)).toBe(true);
+    expect(await revokeApiKey(ownerCtx, target.id)).toBe(false); // já revogada
+    expect(await revokeApiKey(ownerCtx, ownerTemp.id)).toBe(true);
+  });
+});
+
+describe('autenticação Bearer', () => {
+  it('sem header, chave malformada, chave inexistente ⇒ 401 genérico idêntico', async () => {
+    const responses = await Promise.all([
+      health.GET(req('/health'), noParams),
+      health.GET(req('/health', { key: 'nao-e-chave' }), noParams),
+      health.GET(req('/health', { key: `fin_live_${'a'.repeat(43)}` }), noParams),
+    ]);
+    const bodies = await Promise.all(responses.map((r) => r.json()));
+    responses.forEach((r) => expect(r.status).toBe(401));
+    expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+  });
+
+  it('cookie de sessão sem Bearer ⇒ 401', async () => {
+    const res = await health.GET(req('/health', { headers: { cookie: 'authjs.session-token=abc' } }), noParams);
+    expect(res.status).toBe(401);
+  });
+
+  it('chave válida ⇒ 200, sem CORS e com X-Request-Id; atualiza last_used_at', async () => {
+    const res = await health.GET(req('/health', { key: ownerKey }), noParams);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+    expect(res.headers.get('x-request-id')).toMatch(/[0-9a-f-]{36}/);
+    const [row] = await db.select().from(apiKeys).where(eq(apiKeys.keyHash, hashApiKey(ownerKey)));
+    expect(row!.lastUsedAt).not.toBeNull();
+  });
+
+  it('chave revogada ⇒ 401; membro removido da carteira ⇒ 401', async () => {
+    const memberCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: w1.memberId, role: 'member' });
+    const { apiKey, plaintext } = await createApiKey(memberCtx, { name: 'r', scopes: ['reports:read'] });
+    expect((await health.GET(req('/health', { key: plaintext }), noParams)).status).toBe(200);
+    await revokeApiKey(memberCtx, apiKey.id);
+    expect((await health.GET(req('/health', { key: plaintext }), noParams)).status).toBe(401);
+
+    const [ex] = await db.insert(users).values({ email: 'ex@w1.test', walletId: w1.walletId }).returning();
+    const exCtx = createTestWalletContext({ db, walletId: w1.walletId, userId: ex!.id, role: 'member' });
+    const exKey = (await createApiKey(exCtx, { name: 'ex', scopes: ['reports:read'] })).plaintext;
+    await db.update(users).set({ walletId: null }).where(eq(users.id, ex!.id));
+    expect((await health.GET(req('/health', { key: exKey }), noParams)).status).toBe(401);
+  });
+
+  it('escopo insuficiente ⇒ 403', async () => {
+    const res = await lancamentos.POST(
+      req('/lancamentos', { method: 'POST', key: memberReadOnlyKey, body: {}, headers: { 'idempotency-key': 'x' } }),
+      noParams,
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it('Bearer inválido repetido por IP ⇒ 429 com Retry-After', async () => {
+    const headers = { 'x-forwarded-for': '203.0.113.9' };
+    for (let i = 0; i < 10; i++) {
+      expect((await health.GET(req('/health', { headers }), noParams)).status).toBe(401);
+    }
+    const res = await health.GET(req('/health', { headers }), noParams);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0);
+  });
+
+  it('61ª requisição/min da mesma chave ⇒ 429', async () => {
+    setApiRuntimeForTests({
+      db,
+      invalidBearerLimiter: invalidLimiter,
+      keyMinuteLimiter: new InMemoryRateLimiter({ limit: 2, window: '1 m' }),
+      keyDayLimiter: new InMemoryRateLimiter({ limit: 2000, window: '1 d' }),
+    });
+    expect((await health.GET(req('/health', { key: ownerKey }), noParams)).status).toBe(200);
+    expect((await health.GET(req('/health', { key: ownerKey }), noParams)).status).toBe(200);
+    expect((await health.GET(req('/health', { key: ownerKey }), noParams)).status).toBe(429);
+  });
+});
+
+describe('POST /api/v1/lancamentos', () => {
+  const post = (body: unknown, headers: Record<string, string> = {}, key = ownerKey) =>
+    lancamentos.POST(req('/lancamentos', { method: 'POST', key, body, headers }), noParams);
+
+  it('cria com categoria por nome (case/acento-insensitive) e conta padrão inferida ⇒ 201', async () => {
+    await db.insert(budgets).values({ walletId: w1.walletId, categoryId: w1.mercadoId, limitCents: 10000 });
+    const res = await post(
+      { type: 'expense', amount: '45,00', description: 'mercado', category: '  MÉRCADO ', occurred_on: todayIso() },
+      { 'idempotency-key': 'wamid.1' },
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.transaction).toMatchObject({
+      amount_cents: 4500,
+      amount: '45.00',
+      source: 'whatsapp',
+      account_inferred: true,
+      category: { id: w1.mercadoId, name: 'Mercado' },
+      account: { id: w1.defaultAccountId },
+      author_user_id: w1.ownerId,
+    });
+    expect(body.category_status).toBe('matched');
+    expect(body.idempotent_replay).toBe(false);
+    expect(body.budget).toMatchObject({ spent_cents: 4500, limit_cents: 10000, status: 'ok' });
+  });
+
+  it('mesma Idempotency-Key ⇒ 200 com o mesmo lançamento, sem duplicar (header ou corpo)', async () => {
+    const first = await post({ type: 'expense', amount_cents: 1200, description: 'café' }, { 'idempotency-key': 'wamid.2' });
+    const again = await post({ type: 'expense', amount_cents: 1200, description: 'café', idempotency_key: 'wamid.2' });
+    expect(first.status).toBe(201);
+    expect(again.status).toBe(200);
+    const [a, b] = [await first.json(), await again.json()];
+    expect(b.transaction.id).toBe(a.transaction.id);
+    expect(b.idempotent_replay).toBe(true);
+    const rows = await db.select().from(transactions).where(eq(transactions.externalId, 'wamid.2'));
+    expect(rows).toHaveLength(1);
+  });
+
+  it('sem Idempotency-Key ⇒ 400; header e corpo divergentes ⇒ 400', async () => {
+    const missing = await post({ type: 'expense', amount: '1', description: 'x' });
+    expect(missing.status).toBe(400);
+    expect((await missing.json()).error.code).toBe('idempotency_key_required');
+    const conflict = await post({ type: 'expense', amount: '1', description: 'x', idempotency_key: 'b' }, { 'idempotency-key': 'a' });
+    expect((await conflict.json()).error.code).toBe('idempotency_key_conflict');
+  });
+
+  it('validação: valor ausente/duplo, negativo, acima do limite, data fora da faixa, campo extra ⇒ 400', async () => {
+    const h = { 'idempotency-key': 'val' };
+    expect((await post({ type: 'expense', description: 'x' }, h)).status).toBe(400);
+    expect((await post({ type: 'expense', amount: '1', amount_cents: 100, description: 'x' }, h)).status).toBe(400);
+    expect((await post({ type: 'expense', amount: '-5', description: 'x' }, h)).status).toBe(400);
+    expect((await post({ type: 'expense', amount_cents: 1_000_000_001, description: 'x' }, h)).status).toBe(400);
+    expect((await post({ type: 'expense', amount: '1', description: 'x', occurred_on: '2001-01-01' }, h)).status).toBe(400);
+    expect((await post({ type: 'expense', amount: '1', description: 'x', wallet_id: w2.walletId }, h)).status).toBe(400);
+    expect((await post({ type: 'transfer', amount: '1', description: 'x' }, h)).status).toBe(400);
+  });
+
+  it('corpo > 8 KB ⇒ 413; JSON inválido ⇒ 400', async () => {
+    const big = await post({ type: 'expense', amount: '1', description: 'x', notes: 'a'.repeat(9000) }, { 'idempotency-key': 'big' });
+    expect(big.status).toBe(413);
+    const bad = await lancamentos.POST(
+      new NextRequest(`${BASE}/lancamentos`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${ownerKey}`, 'idempotency-key': 'bad' },
+        body: '{nope',
+      }),
+      noParams,
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it('categoria desconhecida ⇒ needs_review (category=null) + sugestões', async () => {
+    const res = await post({ type: 'expense', amount: '30', description: 'uber', category: 'Transportes' }, { 'idempotency-key': 'wamid.3' });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.category_status).toBe('needs_review');
+    expect(body.transaction.category).toBeNull();
+    expect(body.category_suggestions[0]).toMatchObject({ name: 'Transporte' });
+    expect(body.category_suggestions.length).toBeLessThanOrEqual(3);
+  });
+
+  it('conta por nome ⇒ account_inferred=false; conta/categoria/autor de outra carteira ⇒ 422', async () => {
+    const ok = await post({ type: 'expense', amount: '10', description: 'x', account: 'nubank' }, { 'idempotency-key': 'acc-1' });
+    expect((await ok.json()).transaction).toMatchObject({ account: { id: w1.nubankId }, account_inferred: false });
+
+    const crossAccount = await post({ type: 'expense', amount: '10', description: 'x', account_id: w2.accountId }, { 'idempotency-key': 'acc-2' });
+    expect(crossAccount.status).toBe(422);
+    expect((await crossAccount.json()).available_accounts).toEqual(['Carteira', 'Nubank']);
+
+    const [w2Cat] = await db.select().from(categories).where(eq(categories.walletId, w2.walletId)).limit(1);
+    const crossCategory = await post({ type: 'expense', amount: '10', description: 'x', category_id: w2Cat!.id }, { 'idempotency-key': 'acc-3' });
+    expect(crossCategory.status).toBe(422);
+
+    const crossAuthor = await post({ type: 'expense', amount: '10', description: 'x', author_user_id: w2.ownerId }, { 'idempotency-key': 'acc-4' });
+    expect(crossAuthor.status).toBe(422);
+  });
+
+  it('author_user_id de outro membro da mesma carteira é respeitado', async () => {
+    const res = await post({ type: 'income', amount: '100', description: 'freela', category: 'freelance', author_user_id: w1.memberId }, { 'idempotency-key': 'auth-1' });
+    expect(res.status).toBe(201);
+    expect((await res.json()).transaction).toMatchObject({ author_user_id: w1.memberId, category: { name: 'Freelance' } });
+  });
+
+  it('mesma Idempotency-Key em outra carteira cria lançamento separado (isolamento)', async () => {
+    const res = await post({ type: 'expense', amount: '5', description: 'x' }, { 'idempotency-key': 'wamid.1' }, w2Key);
+    expect(res.status).toBe(201);
+    expect((await res.json()).transaction.account.id).toBe(w2.accountId);
+  });
+});
+
+describe('GET /api/v1/lancamentos', () => {
+  it('lista só da carteira da chave, filtra por categoria por nome e respeita limit', async () => {
+    const all = await (await lancamentos.GET(req('/lancamentos?limit=100', { key: memberReadOnlyKey }), noParams)).json();
+    expect(all.count).toBeGreaterThan(0);
+    const w1Ids = new Set((await db.select({ id: transactions.id }).from(transactions).where(eq(transactions.walletId, w1.walletId))).map((r) => r.id));
+    expect(all.data.every((t: { id: string }) => w1Ids.has(t.id))).toBe(true);
+
+    const mercado = await (await lancamentos.GET(req('/lancamentos?category=mercado', { key: ownerKey }), noParams)).json();
+    expect(mercado.data.every((t: { category: { name: string } }) => t.category.name === 'Mercado')).toBe(true);
+
+    const limited = await (await lancamentos.GET(req('/lancamentos?limit=1', { key: ownerKey }), noParams)).json();
+    expect(limited.count).toBe(1);
+
+    expect((await lancamentos.GET(req('/lancamentos?limit=999', { key: ownerKey }), noParams)).status).toBe(400);
+  });
+});
+
+describe('contas a pagar: resumo, pendências e PATCH', () => {
+  let billId = '';
+  let overdueBillId = '';
+
+  beforeAll(async () => {
+    const today = todayIso();
+    const [b] = await db
+      .insert(bills)
+      .values({ walletId: w1.walletId, createdByUserId: w1.ownerId, description: 'Luz', amountCents: 15000, dueDate: today, categoryId: w1.mercadoId })
+      .returning();
+    billId = b!.id;
+    const [o] = await db
+      .insert(bills)
+      .values({ walletId: w1.walletId, createdByUserId: w1.ownerId, description: 'Água', amountCents: 8000, dueDate: '2026-01-05' })
+      .returning();
+    overdueBillId = o!.id;
+    await db.insert(bills).values({ walletId: w2.walletId, createdByUserId: w2.ownerId, description: 'W2', amountCents: 999, dueDate: today });
+  });
+
+  it('GET /resumo traz totais e pending_bills_cents do período (só da carteira)', async () => {
+    const res = await resumo.GET(req('/resumo', { key: ownerKey }), noParams);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.pending_bills_cents).toBe(15000);
+    expect(body.overdue_bills_cents).toBe(8000);
+    expect(body.expense_cents).toBeGreaterThanOrEqual(4500);
+    expect(Array.isArray(body.by_category)).toBe(true);
+    expect(body.budgets.items[0]).toMatchObject({ category: { name: 'Mercado' } });
+
+    const byMonth = await (await resumo.GET(req('/resumo?group_by=month', { key: ownerKey }), noParams)).json();
+    expect(byMonth.by_month[0].month).toMatch(/^\d{4}-\d{2}$/);
+    expect((await resumo.GET(req('/resumo', { key: memberReadOnlyKey }), noParams)).status).toBe(403);
+  });
+
+  it('GET /pendencias filtra pendentes/vencidas e calcula is_overdue', async () => {
+    const pending = await (await pendencias.GET(req('/pendencias', { key: ownerKey }), noParams)).json();
+    expect(pending.data.map((b: { id: string }) => b.id).sort()).toEqual([billId, overdueBillId].sort());
+    const overdue = await (await pendencias.GET(req('/pendencias?status=overdue', { key: ownerKey }), noParams)).json();
+    expect(overdue.data).toHaveLength(1);
+    expect(overdue.data[0]).toMatchObject({ id: overdueBillId, is_overdue: true });
+    const soon = await (await pendencias.GET(req('/pendencias?due_within_days=0', { key: ownerKey }), noParams)).json();
+    expect(soon.count).toBe(2);
+  });
+
+  it('PATCH paid cria 1 lançamento ligado; repetir é idempotente; outra carteira ⇒ 404', async () => {
+    const patch = (id: string, body: unknown, key = ownerKey) =>
+      billRoute.PATCH(req(`/bills/${id}`, { method: 'PATCH', key, body }), { params: Promise.resolve({ id }) });
+
+    expect((await patch(billId, { status: 'paid' }, w2Key)).status).toBe(404);
+    const first = await patch(billId, { status: 'paid', account_id: w1.nubankId });
+    expect(first.status).toBe(200);
+    const a = await first.json();
+    expect(a.changed).toBe(true);
+    expect(a.bill).toMatchObject({ status: 'paid', account_id: w1.nubankId });
+    const again = await (await patch(billId, { status: 'paid' })).json();
+    expect(again.changed).toBe(false);
+    expect(again.bill.paid_transaction_id).toBe(a.bill.paid_transaction_id);
+    const created = await db.select().from(transactions).where(eq(transactions.externalId, `bill-paid:${billId}`));
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ amountCents: 15000, accountId: w1.nubankId, type: 'expense' });
+
+    expect((await patch(billId, { status: 'canceled' })).status).toBe(409);
+    expect((await (await patch(overdueBillId, { status: 'canceled' })).json()).bill.status).toBe('canceled');
+    expect((await patch(overdueBillId, { status: 'paid' })).status).toBe(409);
+    expect((await patch('not-a-uuid', { status: 'paid' })).status).toBe(404);
+  });
+});

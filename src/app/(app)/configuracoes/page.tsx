@@ -1,21 +1,108 @@
-import { Settings } from "lucide-react";
+import { KeyRound, LogOut } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 
+import { InviteMemberForm } from "@/components/forms/member-forms";
 import { Button } from "@/components/ui/button";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { signOutAction } from "@/server/actions/auth";
+import { removeMemberAction, revokeInvitationAction } from "@/server/actions/members";
+import { requireWalletContext } from "@/server/dal/context";
+import { listMembers, listPendingInvitations } from "@/server/dal/members";
+
+export const metadata: Metadata = { title: "Configurações" };
+
+const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
+
+/** Membros e convites da carteira (§4.4). Ações administrativas só para o owner. */
+async function MembersSection() {
+  const ctx = await requireWalletContext();
+  const isOwner = ctx.role === "owner";
+  const [members, invitations] = await Promise.all([
+    listMembers(ctx),
+    isOwner ? listPendingInvitations(ctx) : Promise.resolve([]),
+  ]);
+
+  return (
+    <div className="space-y-6">
+      <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+        <h2 className="font-semibold">Membros</h2>
+        <ul className="divide-y divide-border">
+          {members.map((m) => (
+            <li key={m.id} className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{m.name ?? m.email}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {m.email} · {m.role === "owner" ? "Dono" : "Membro"}
+                </p>
+              </div>
+              {isOwner && m.id !== ctx.userId ? (
+                <form action={removeMemberAction}>
+                  <input type="hidden" name="userId" value={m.id} />
+                  <Button type="submit" variant="destructive" size="sm">
+                    Remover
+                  </Button>
+                </form>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {isOwner ? (
+        <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+          <h2 className="font-semibold">Convites</h2>
+          <InviteMemberForm />
+          {invitations.length > 0 ? (
+            <ul className="divide-y divide-border">
+              {invitations.map((inv) => (
+                <li key={inv.id} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm">{inv.email}</p>
+                    <p className="text-xs text-muted-foreground">Válido até {dateFormat.format(inv.expiresAt)}</p>
+                  </div>
+                  <form action={revokeInvitationAction}>
+                    <input type="hidden" name="invitationId" value={inv.id} />
+                    <Button type="submit" variant="ghost" size="sm">
+                      Revogar
+                    </Button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">Nenhum convite pendente.</p>
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}
 
 export default function ConfiguracoesPage() {
   return (
-    <PagePlaceholder
-      icon={Settings}
-      title="Configurações"
-      description="Membros da carteira e convites (onda 2)."
-    >
-      <Button
-        size="sm"
-        variant="outline"
-        render={<Link href="/configuracoes/api">Chaves de API</Link>}
-      />
-    </PagePlaceholder>
+    <div className="space-y-6">
+      <h1 className="text-xl font-semibold">Configurações</h1>
+
+      <Suspense fallback={<div className="h-40 rounded-2xl border border-border bg-card" />}>
+        <MembersSection />
+      </Suspense>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          render={
+            <Link href="/configuracoes/api">
+              <KeyRound aria-hidden="true" /> Chaves de API
+            </Link>
+          }
+        />
+        <form action={signOutAction}>
+          <Button type="submit" variant="outline">
+            <LogOut aria-hidden="true" /> Sair
+          </Button>
+        </form>
+      </div>
+    </div>
   );
 }

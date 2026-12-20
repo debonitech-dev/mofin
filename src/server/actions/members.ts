@@ -1,0 +1,95 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { z } from 'zod';
+import { auth } from '@/server/auth';
+import { requireWalletContext } from '@/server/dal/context';
+import {
+  acceptPendingInvitation,
+  createBootstrapWallet,
+  inviteMember,
+  removeMember,
+  revokeInvitation,
+} from '@/server/dal/members';
+import { getEnv } from '@/env';
+import { logger } from '@/server/security/logger';
+
+/**
+ * Server Actions de onboarding, convites e membros (§4.4). `walletId` nunca
+ * vem do formulário: sempre de `requireWalletContext()` (§3.2 / §7.2).
+ */
+
+export type MemberFormState = { error?: string; notice?: string } | undefined;
+
+const uuid = z.uuid();
+
+async function requireSessionUserId(): Promise<string> {
+  const session = await auth();
+  const userId = session?.user?.id;
+  if (!userId) redirect('/login');
+  return userId;
+}
+
+/** /onboarding: cria a 1ª carteira (só BOOTSTRAP_OWNER_EMAIL, só se nenhuma existe). */
+export async function createWalletAction(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const userId = await requireSessionUserId();
+  const parsed = z.string().trim().min(1).max(60).safeParse(formData.get('name'));
+  if (!parsed.success) return { error: 'Dê um nome à carteira (até 60 caracteres).' };
+
+  const result = await createBootstrapWallet(userId, getEnv().BOOTSTRAP_OWNER_EMAIL, parsed.data);
+  if (result !== 'created') return { error: 'Não foi possível criar a carteira.' };
+
+  logger.info({ event: 'wallet_bootstrap_created', userId });
+  redirect('/dashboard');
+}
+
+/** /onboarding: aceita convite pendente para o e-mail da sessão. */
+export async function acceptInvitationAction(): Promise<MemberFormState> {
+  const userId = await requireSessionUserId();
+  const accepted = await acceptPendingInvitation(userId);
+  if (!accepted) return { error: 'Convite não encontrado ou expirado. Peça um novo convite.' };
+
+  logger.info({ event: 'invitation_accepted', userId });
+  redirect('/dashboard');
+}
+
+export async function inviteMemberAction(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const ctx = await requireWalletContext();
+  const result = await inviteMember(ctx, String(formData.get('email') ?? ''));
+  switch (result) {
+    case 'invited':
+      logger.info({ event: 'invitation_created', walletId: ctx.walletId, userId: ctx.userId });
+      revalidatePath('/configuracoes');
+      return { notice: 'Convite criado (válido por 7 dias). Avise a pessoa para entrar com esse e-mail.' };
+    case 'invalid-email':
+      return { error: 'Informe um e-mail válido.' };
+    case 'already-member':
+      return { error: 'Esse e-mail já participa de uma carteira.' };
+    case 'forbidden':
+      return { error: 'Apenas o dono da carteira pode convidar.' };
+  }
+}
+
+export async function revokeInvitationAction(formData: FormData): Promise<void> {
+  const ctx = await requireWalletContext();
+  const id = uuid.safeParse(formData.get('invitationId'));
+  if (!id.success) return;
+  const result = await revokeInvitation(ctx, id.data);
+  if (result === 'revoked') {
+    logger.info({ event: 'invitation_revoked', walletId: ctx.walletId, userId: ctx.userId });
+  }
+  revalidatePath('/configuracoes');
+}
+
+/** Remove membro: zera wallet_id, apaga todas as sessões dele e revoga suas chaves de API. */
+export async function removeMemberAction(formData: FormData): Promise<void> {
+  const ctx = await requireWalletContext();
+  const id = uuid.safeParse(formData.get('userId'));
+  if (!id.success) return;
+  const result = await removeMember(ctx, id.data);
+  if (result === 'removed') {
+    logger.info({ event: 'member_removed', walletId: ctx.walletId, userId: ctx.userId });
+  }
+  revalidatePath('/configuracoes');
+}
