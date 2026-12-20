@@ -1,0 +1,403 @@
+import 'server-only';
+import { and, asc, eq, lte } from 'drizzle-orm';
+import { addToIsoDate } from '@/server/api/schemas';
+import { getDb } from '@/server/db/client';
+import { categories, financialAccounts, recurringRules, wallets } from '@/server/db/schema';
+import { isUniqueViolation } from './apiV1';
+import type { Database, WalletContext } from './context';
+import { createTransaction } from './transactions';
+
+/**
+ * CRUD de "Recorrentes" (§2.2 `recurring_rules`, §3.1/§3.4 do plano — T3.2)
+ * e materialização idempotente das ocorrências vencidas.
+ *
+ * `next_occurrence` é sempre a PRÓXIMA data devida ainda não materializada;
+ * ela só avança depois que a ocorrência correspondente é criada com sucesso
+ * (ou já existia — ver `materializeDueRecurring`). Mudar `frequency`/
+ * `interval`/`day_of_month` numa regra existente é seguro: só afeta o
+ * cálculo das ocorrências futuras a partir da atual, nunca recalcula o
+ * passado.
+ */
+
+export type RecurringRule = typeof recurringRules.$inferSelect;
+
+export interface RecurringRuleView extends RecurringRule {
+  accountName: string;
+  categoryName: string | null;
+}
+
+export interface NewRecurringRuleInput {
+  accountId: string;
+  categoryId?: string | null;
+  type: RecurringRule['type'];
+  amountCents: number;
+  description: string;
+  frequency: RecurringRule['frequency'];
+  /** Padrão 1 (ex.: a cada 2 meses ⇒ `frequency='monthly'`, `interval=2`). */
+  interval?: number;
+  /** Só relevante para `frequency='monthly'`; clampado ao último dia do mês quando o mês é mais curto. */
+  dayOfMonth?: number | null;
+  /** `YYYY-MM-DD`. A primeira ocorrência é sempre `startDate`. */
+  startDate: string;
+  endDate?: string | null;
+}
+
+export interface RecurringRulePatch {
+  accountId?: string;
+  categoryId?: string | null;
+  type?: RecurringRule['type'];
+  amountCents?: number;
+  description?: string;
+  frequency?: RecurringRule['frequency'];
+  interval?: number;
+  dayOfMonth?: number | null;
+  endDate?: string | null;
+}
+
+const viewColumns = {
+  id: recurringRules.id,
+  walletId: recurringRules.walletId,
+  createdByUserId: recurringRules.createdByUserId,
+  accountId: recurringRules.accountId,
+  categoryId: recurringRules.categoryId,
+  type: recurringRules.type,
+  amountCents: recurringRules.amountCents,
+  description: recurringRules.description,
+  frequency: recurringRules.frequency,
+  interval: recurringRules.interval,
+  dayOfMonth: recurringRules.dayOfMonth,
+  startDate: recurringRules.startDate,
+  endDate: recurringRules.endDate,
+  nextOccurrence: recurringRules.nextOccurrence,
+  active: recurringRules.active,
+  createdAt: recurringRules.createdAt,
+  updatedAt: recurringRules.updatedAt,
+  accountName: financialAccounts.name,
+  categoryName: categories.name,
+};
+
+function viewQuery(ctx: WalletContext) {
+  return ctx.db
+    .select(viewColumns)
+    .from(recurringRules)
+    .innerJoin(
+      financialAccounts,
+      and(
+        eq(financialAccounts.id, recurringRules.accountId),
+        eq(financialAccounts.walletId, recurringRules.walletId),
+      ),
+    )
+    .leftJoin(
+      categories,
+      and(eq(categories.id, recurringRules.categoryId), eq(categories.walletId, recurringRules.walletId)),
+    );
+}
+
+/** Lista regras recorrentes da carteira (ativas por padrão; `includeInactive` traz todas). */
+export async function listRecurringRules(
+  ctx: WalletContext,
+  options: { includeInactive?: boolean } = {},
+): Promise<RecurringRuleView[]> {
+  const where = options.includeInactive
+    ? eq(recurringRules.walletId, ctx.walletId)
+    : and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.active, true));
+
+  return viewQuery(ctx).where(where).orderBy(asc(recurringRules.nextOccurrence));
+}
+
+/** Busca uma regra da carteira por id, ou `null` se não existir/for de outra carteira. */
+export async function getRecurringRule(ctx: WalletContext, ruleId: string): Promise<RecurringRule | null> {
+  const [row] = await ctx.db
+    .select()
+    .from(recurringRules)
+    .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, ruleId)))
+    .limit(1);
+  return row ?? null;
+}
+
+async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ id: financialAccounts.id })
+    .from(financialAccounts)
+    .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
+    .limit(1);
+  if (!row) throw new Error('Conta não encontrada.');
+}
+
+async function assertCategoryBelongsToWallet(ctx: WalletContext, categoryId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
+    .limit(1);
+  if (!row) throw new Error('Categoria não encontrada.');
+}
+
+function assertValidAmount(amountCents: number): void {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    throw new Error('O valor da regra precisa ser maior que zero.');
+  }
+}
+
+function assertValidInterval(interval: number): void {
+  if (!Number.isInteger(interval) || interval < 1) {
+    throw new Error('O intervalo precisa ser um número inteiro maior que zero.');
+  }
+}
+
+function assertValidDayOfMonth(dayOfMonth: number): void {
+  if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
+    throw new Error('O dia do mês precisa estar entre 1 e 31.');
+  }
+}
+
+/** Cria uma regra recorrente. A primeira ocorrência (`next_occurrence`) é sempre `startDate`. */
+export async function createRecurringRule(
+  ctx: WalletContext,
+  input: NewRecurringRuleInput,
+): Promise<RecurringRule> {
+  assertValidAmount(input.amountCents);
+  const interval = input.interval ?? 1;
+  assertValidInterval(interval);
+  if (input.dayOfMonth !== undefined && input.dayOfMonth !== null) {
+    assertValidDayOfMonth(input.dayOfMonth);
+  }
+  if (input.endDate && input.endDate < input.startDate) {
+    throw new Error('A data final não pode ser anterior à data de início.');
+  }
+  await assertAccountBelongsToWallet(ctx, input.accountId);
+  if (input.categoryId) await assertCategoryBelongsToWallet(ctx, input.categoryId);
+  if (!input.description.trim()) throw new Error('Descrição é obrigatória.');
+
+  const [row] = await ctx.db
+    .insert(recurringRules)
+    .values({
+      walletId: ctx.walletId,
+      createdByUserId: ctx.userId,
+      accountId: input.accountId,
+      categoryId: input.categoryId ?? null,
+      type: input.type,
+      amountCents: input.amountCents,
+      description: input.description.trim(),
+      frequency: input.frequency,
+      interval,
+      dayOfMonth: input.dayOfMonth ?? null,
+      startDate: input.startDate,
+      endDate: input.endDate ?? null,
+      nextOccurrence: input.startDate,
+      active: true,
+    })
+    .returning();
+  if (!row) throw new Error('Falha ao criar regra recorrente.');
+  return row;
+}
+
+/** Edita uma regra recorrente. Não altera `startDate`/`next_occurrence` (ver nota no topo do arquivo). */
+export async function updateRecurringRule(
+  ctx: WalletContext,
+  ruleId: string,
+  patch: RecurringRulePatch,
+): Promise<RecurringRule> {
+  const current = await getRecurringRule(ctx, ruleId);
+  if (!current) throw new Error('Regra recorrente não encontrada.');
+
+  if (patch.amountCents !== undefined) assertValidAmount(patch.amountCents);
+  if (patch.interval !== undefined) assertValidInterval(patch.interval);
+  if (patch.dayOfMonth !== undefined && patch.dayOfMonth !== null) assertValidDayOfMonth(patch.dayOfMonth);
+  if (patch.accountId) await assertAccountBelongsToWallet(ctx, patch.accountId);
+  if (patch.categoryId) await assertCategoryBelongsToWallet(ctx, patch.categoryId);
+
+  const endDate = patch.endDate !== undefined ? patch.endDate : current.endDate;
+  if (endDate && endDate < current.startDate) {
+    throw new Error('A data final não pode ser anterior à data de início.');
+  }
+
+  const values: Partial<typeof recurringRules.$inferInsert> = {};
+  if (patch.accountId !== undefined) values.accountId = patch.accountId;
+  if (patch.categoryId !== undefined) values.categoryId = patch.categoryId;
+  if (patch.type !== undefined) values.type = patch.type;
+  if (patch.amountCents !== undefined) values.amountCents = patch.amountCents;
+  if (patch.description !== undefined) {
+    const description = patch.description.trim();
+    if (!description) throw new Error('Descrição é obrigatória.');
+    values.description = description;
+  }
+  if (patch.frequency !== undefined) values.frequency = patch.frequency;
+  if (patch.interval !== undefined) values.interval = patch.interval;
+  if (patch.dayOfMonth !== undefined) values.dayOfMonth = patch.dayOfMonth;
+  if (patch.endDate !== undefined) values.endDate = patch.endDate;
+
+  const [row] = await ctx.db
+    .update(recurringRules)
+    .set(values)
+    .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, ruleId)))
+    .returning();
+  if (!row) throw new Error('Regra recorrente não encontrada.');
+  return row;
+}
+
+async function setRecurringRuleActive(ctx: WalletContext, ruleId: string, active: boolean): Promise<void> {
+  const [row] = await ctx.db
+    .update(recurringRules)
+    .set({ active })
+    .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, ruleId)))
+    .returning({ id: recurringRules.id });
+  if (!row) throw new Error('Regra recorrente não encontrada.');
+}
+
+/** Desativa (soft) uma regra recorrente — nunca exclusão. Ela para de gerar novas ocorrências. */
+export async function deactivateRecurringRule(ctx: WalletContext, ruleId: string): Promise<void> {
+  await setRecurringRuleActive(ctx, ruleId, false);
+}
+
+/** Reativa uma regra recorrente desativada. */
+export async function reactivateRecurringRule(ctx: WalletContext, ruleId: string): Promise<void> {
+  await setRecurringRuleActive(ctx, ruleId, true);
+}
+
+// ---------------------------------------------------------------------------
+// Materialização (§3.4, §5.1) — cron diário + fallback no layout
+// ---------------------------------------------------------------------------
+
+/**
+ * Avança uma data `YYYY-MM-DD` para a próxima ocorrência, dado
+ * `frequency`/`interval`/`dayOfMonth`. Mensal com `dayOfMonth` clampa ao
+ * último dia do mês quando ele é mais curto (ex.: dia 31 em abril → 30).
+ */
+function advanceOccurrence(
+  current: string,
+  frequency: RecurringRule['frequency'],
+  interval: number,
+  dayOfMonth: number | null,
+): string {
+  let next: string;
+  if (frequency === 'weekly') {
+    next = addToIsoDate(current, { days: 7 * interval });
+  } else if (frequency === 'yearly') {
+    next = addToIsoDate(current, { years: interval });
+  } else {
+    next = addToIsoDate(current, { months: interval });
+  }
+  if (frequency === 'monthly' && dayOfMonth) {
+    const [y, m] = next.split('-').map(Number) as [number, number];
+    const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const day = Math.min(dayOfMonth, lastDayOfMonth);
+    next = `${next.slice(0, 7)}-${String(day).padStart(2, '0')}`;
+  }
+  return next;
+}
+
+export interface MaterializeResult {
+  /** Lançamentos efetivamente inseridos (exclui ocorrências já materializadas noutra chamada). */
+  created: number;
+  /** Regras com ao menos uma ocorrência vencida nesta chamada. */
+  rulesProcessed: number;
+}
+
+/**
+ * Materializa as ocorrências vencidas (`next_occurrence <= today`) das
+ * regras ativas da carteira do contexto, em lançamentos reais via
+ * `createTransaction` (nunca duplica `dal/transactions.ts`). Processa cada
+ * regra em loop até `next_occurrence` ficar no futuro ou passar de
+ * `end_date` (cobre atraso de vários ciclos, ex.: cron fora do ar por dias);
+ * `end_date` ultrapassada desativa a regra sozinha.
+ *
+ * Idempotência (requisito do T3.2): a chave `external_id =
+ * "recurring:<ruleId>:<dueDate>"` com `source='recurring'` bate no UNIQUE
+ * parcial `(wallet_id, source, external_id) WHERE external_id IS NOT NULL
+ * AND deleted_at IS NULL` do schema de `transactions`. Rodar esta função 2x
+ * para a mesma ocorrência (cron + fallback do layout, ou corrida de duas
+ * instâncias) faz a segunda tentativa receber a violação de UNIQUE do
+ * Postgres — tratada aqui via `isUniqueViolation` (mesmo helper que
+ * `dal/apiV1.ts` já usa para o mesmo propósito) e nunca propagada: para
+ * recorrentes a duplicata é sempre "a mesma ocorrência rodando de novo".
+ */
+export async function materializeDueRecurring(
+  ctx: WalletContext,
+  options: { today: string },
+): Promise<MaterializeResult> {
+  const { today } = options;
+  const rules = await ctx.db
+    .select()
+    .from(recurringRules)
+    .where(
+      and(
+        eq(recurringRules.walletId, ctx.walletId),
+        eq(recurringRules.active, true),
+        lte(recurringRules.nextOccurrence, today),
+      ),
+    );
+
+  let created = 0;
+  for (const rule of rules) {
+    let occurrence = rule.nextOccurrence;
+
+    while (occurrence <= today && (!rule.endDate || occurrence <= rule.endDate)) {
+      // Autor da ocorrência = quem criou a regra (atribuição por pessoa,
+      // §2.3), nunca quem disparou a materialização (cron ou visitante).
+      const ruleCtx: WalletContext = { ...ctx, userId: rule.createdByUserId };
+      try {
+        await createTransaction(ruleCtx, {
+          type: rule.type,
+          amountCents: rule.amountCents,
+          occurredOn: occurrence,
+          description: rule.description,
+          categoryId: rule.categoryId,
+          accountId: rule.accountId,
+          source: 'recurring',
+          externalId: `recurring:${rule.id}:${occurrence}`,
+          recurringRuleId: rule.id,
+          recurringOccurrence: occurrence,
+        });
+        created++;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+      occurrence = advanceOccurrence(occurrence, rule.frequency, rule.interval, rule.dayOfMonth);
+    }
+
+    const active = !(rule.endDate && occurrence > rule.endDate);
+    await ctx.db
+      .update(recurringRules)
+      .set({ nextOccurrence: occurrence, active })
+      .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, rule.id)));
+  }
+
+  return { created, rulesProcessed: rules.length };
+}
+
+/**
+ * Chama `materializeDueRecurring` para TODAS as carteiras existentes (cron
+ * global — §3.4). Usada apenas pela rota `/api/cron/recorrentes`; o
+ * fallback do layout usa `materializeDueRecurring` direto, só para a
+ * carteira do usuário logado.
+ */
+export async function materializeDueRecurringForAllWallets(
+  db: Database,
+  today: string,
+): Promise<MaterializeResult> {
+  const walletRows: { id: string }[] = await db.select({ id: wallets.id }).from(wallets);
+
+  let created = 0;
+  let rulesProcessed = 0;
+  for (const wallet of walletRows) {
+    // `userId` é sempre sobrescrito por regra dentro de `materializeDueRecurring`
+    // (autor = `created_by_user_id` da regra) — este valor nunca chega a ser
+    // usado para criar lançamentos, só precisa satisfazer o tipo `WalletContext`.
+    const ctx: WalletContext = { db, walletId: wallet.id, userId: wallet.id, role: 'owner' };
+    const result = await materializeDueRecurring(ctx, { today });
+    created += result.created;
+    rulesProcessed += result.rulesProcessed;
+  }
+  return { created, rulesProcessed };
+}
+
+/**
+ * Mesma coisa que `materializeDueRecurringForAllWallets`, mas resolve o
+ * banco internamente (`getDb()`) — usada pela rota `/api/cron/recorrentes`,
+ * que não pode importar `@/server/db/client` diretamente (regra ESLint
+ * `no-restricted-imports`: acesso a banco só através do DAL).
+ */
+export async function runCronMaterialization(today: string): Promise<MaterializeResult> {
+  return materializeDueRecurringForAllWallets(getDb(), today);
+}

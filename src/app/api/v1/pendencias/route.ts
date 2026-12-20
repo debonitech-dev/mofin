@@ -2,7 +2,7 @@ import { apiRoute } from '@/server/api/bearer';
 import { apiError, apiSuccess } from '@/server/api/respond';
 import { addToIsoDate, pendenciasQuerySchema, searchParamsToObject, todayIso, zodErrorMessage } from '@/server/api/schemas';
 import { serializeBill } from '@/server/api/serialize';
-import { listApiBills } from '@/server/dal/apiV1';
+import { listBills } from '@/server/dal/bills';
 
 /**
  * GET /api/v1/pendencias?status=pending|overdue|paid|canceled|all&due_within_days=N
@@ -16,7 +16,7 @@ export const GET = apiRoute('v1.pendencias', 'bills:read', async (request, auth)
 
   const today = todayIso();
   const q = parsed.data;
-  const bills = await listApiBills(auth.ctx, {
+  const bills = await listBills(auth.ctx, {
     status: q.status,
     today,
     limit: q.limit,

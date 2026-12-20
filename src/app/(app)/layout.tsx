@@ -1,7 +1,10 @@
 import { Suspense, type ReactNode } from "react";
 
 import { AppHeader } from "@/components/app-header";
+import { BudgetNavBadge } from "@/components/budget-nav-badge";
 import { BottomNav } from "@/components/nav";
+// Fallback do cron de recorrentes (T3.2, §3.4) — materializa ocorrências vencidas no máx. 1x/hora/carteira.
+import { RecurringMaterializer } from "@/components/recurring-materializer";
 // Importar o módulo de auth registra o resolver de sessão usado por
 // requireWalletContext() (sem ele o DAL fica fail-closed).
 import "@/server/auth";
@@ -22,9 +25,12 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
   return (
     <>
       <AppHeader walletName={wallet.name} />
+      <Suspense fallback={null}>
+        <RecurringMaterializer />
+      </Suspense>
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-24 md:pb-10">{children}</main>
       <Suspense fallback={<div className="safe-bottom fixed inset-x-0 bottom-0 z-40 h-16 border-t border-border bg-card md:hidden" />}>
-        <BottomNav />
+        <BottomNav budgetBadge={<BudgetNavBadge />} />
       </Suspense>
     </>
   );

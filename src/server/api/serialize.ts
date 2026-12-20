@@ -1,5 +1,6 @@
 import 'server-only';
-import type { ApiBillView, ApiTransactionView, BudgetSnapshot } from '@/server/dal/apiV1';
+import type { ApiTransactionView, BudgetSnapshot } from '@/server/dal/apiV1';
+import type { BillView } from '@/server/dal/bills';
 import type { PossibleDuplicate } from '@/server/dal/context';
 import { diffDays, money } from './schemas';
 
@@ -44,7 +45,7 @@ export function serializeBudget(b: BudgetSnapshot) {
   };
 }
 
-export function serializeBill(b: ApiBillView, today: string) {
+export function serializeBill(b: BillView, today: string) {
   return {
     id: b.id,
     description: b.description,

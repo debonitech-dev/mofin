@@ -9,7 +9,7 @@ import {
   zodErrorMessage,
 } from '@/server/api/schemas';
 import { serializeBill } from '@/server/api/serialize';
-import { updateApiBillStatus } from '@/server/dal/apiV1';
+import { markBillStatus } from '@/server/dal/bills';
 
 /**
  * PATCH /api/v1/bills/{id} (escopo bills:write)
@@ -34,7 +34,7 @@ export const PATCH = apiRoute<{ id: string }>('v1.bills.update', 'bills:write', 
 
   const today = todayIso();
   const body = parsed.data;
-  let change: Parameters<typeof updateApiBillStatus>[2];
+  let change: Parameters<typeof markBillStatus>[2];
   if (body.status === 'paid') {
     const paidDate = body.paid_date ?? today;
     if (!isOccurredOnInRange(paidDate, today)) {
@@ -45,7 +45,7 @@ export const PATCH = apiRoute<{ id: string }>('v1.bills.update', 'bills:write', 
     change = { status: 'canceled' };
   }
 
-  const result = await updateApiBillStatus(auth.ctx, idParsed.data.id, change, today);
+  const result = await markBillStatus(auth.ctx, idParsed.data.id, change, today);
   switch (result.outcome) {
     case 'not_found':
       return apiNotFound();

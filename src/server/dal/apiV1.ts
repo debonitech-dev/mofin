@@ -1,11 +1,13 @@
 import 'server-only';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { similarity } from '@/lib/text';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
-import { bills, budgets, categories, financialAccounts, transactions, users } from '@/server/db/schema';
-import type { PossibleDuplicate, WalletContext } from './context';
+import { budgets, categories, financialAccounts, transactions, users } from '@/server/db/schema';
+import type { NewTransactionInput, PossibleDuplicate, WalletContext } from './context';
 // Implementação de T2.2 (contrato fixado em T1.1) — não editar daqui.
-import { createTransaction, type NewTransactionInput, type Transaction } from './transactions';
+import { createTransaction, type Transaction } from './transactions';
+// Implementação de T3.6 (dono único de `dal/bills.ts`) — não duplicar aqui.
+import { getBillTotals } from './bills';
 
 /**
  * Consultas e comandos específicos da API v1 (§3.3) — leitura agregada,
@@ -526,209 +528,14 @@ export async function getApiSummary(
     }));
   }
 
-  const [pending] = await ctx.db
-    .select({
-      total: sql<string>`coalesce(sum(${bills.amountCents}), 0)`,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(bills)
-    .where(
-      and(
-        eq(bills.walletId, ctx.walletId),
-        eq(bills.status, 'pending'),
-        gte(bills.dueDate, params.from),
-        lte(bills.dueDate, params.to),
-      ),
-    );
-  const [overdue] = await ctx.db
-    .select({
-      total: sql<string>`coalesce(sum(${bills.amountCents}), 0)`,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(bills)
-    .where(and(eq(bills.walletId, ctx.walletId), eq(bills.status, 'pending'), lt(bills.dueDate, params.today)));
-
-  summary.pendingBillsCents = Number(pending?.total ?? 0);
-  summary.pendingBillsCount = Number(pending?.count ?? 0);
-  summary.overdueBillsCents = Number(overdue?.total ?? 0);
-  summary.overdueBillsCount = Number(overdue?.count ?? 0);
+  // Contas a pagar (dono único: `dal/bills.ts`) — não duplicar a query aqui.
+  const billTotals = await getBillTotals(ctx, { from: params.from, to: params.to, today: params.today });
+  summary.pendingBillsCents = billTotals.pendingCents;
+  summary.pendingBillsCount = billTotals.pendingCount;
+  summary.overdueBillsCents = billTotals.overdueCents;
+  summary.overdueBillsCount = billTotals.overdueCount;
   return summary;
 }
 
-// ---------------------------------------------------------------------------
-// Contas a pagar (leitura + marcar como paga/cancelar)
-// CRUD completo (criação, edição, UI) é da T3.6 (`dal/bills.ts`).
-// ---------------------------------------------------------------------------
-
-export interface ApiBillView {
-  id: string;
-  description: string;
-  amountCents: number;
-  dueDate: string;
-  status: 'pending' | 'paid' | 'canceled';
-  isOverdue: boolean;
-  category: CategoryRef | null;
-  accountId: string | null;
-  paidTransactionId: string | null;
-  paidAt: Date | null;
-}
-
-const billColumns = {
-  id: bills.id,
-  description: bills.description,
-  amountCents: bills.amountCents,
-  dueDate: bills.dueDate,
-  status: bills.status,
-  categoryId: bills.categoryId,
-  categoryName: categories.name,
-  accountId: bills.accountId,
-  paidTransactionId: bills.paidTransactionId,
-  paidAt: bills.paidAt,
-};
-
-function toBillView(
-  r: {
-    id: string;
-    description: string;
-    amountCents: number;
-    dueDate: string;
-    status: 'pending' | 'paid' | 'canceled';
-    categoryId: string | null;
-    categoryName: string | null;
-    accountId: string | null;
-    paidTransactionId: string | null;
-    paidAt: Date | null;
-  },
-  today: string,
-): ApiBillView {
-  return {
-    id: r.id,
-    description: r.description,
-    amountCents: r.amountCents,
-    dueDate: r.dueDate,
-    status: r.status,
-    isOverdue: r.status === 'pending' && r.dueDate < today,
-    category: r.categoryId && r.categoryName ? { id: r.categoryId, name: r.categoryName } : null,
-    accountId: r.accountId,
-    paidTransactionId: r.paidTransactionId,
-    paidAt: r.paidAt,
-  };
-}
-
-export async function listApiBills(
-  ctx: WalletContext,
-  params: {
-    status: 'pending' | 'paid' | 'overdue' | 'canceled' | 'all';
-    today: string;
-    dueUntil?: string;
-    limit: number;
-  },
-): Promise<ApiBillView[]> {
-  const statusFilter =
-    params.status === 'all'
-      ? undefined
-      : params.status === 'overdue'
-        ? and(eq(bills.status, 'pending'), lt(bills.dueDate, params.today))
-        : eq(bills.status, params.status);
-
-  const rows = await ctx.db
-    .select(billColumns)
-    .from(bills)
-    .leftJoin(categories, and(eq(categories.id, bills.categoryId), eq(categories.walletId, bills.walletId)))
-    .where(
-      and(eq(bills.walletId, ctx.walletId), statusFilter, params.dueUntil ? lte(bills.dueDate, params.dueUntil) : undefined),
-    )
-    .orderBy(asc(bills.dueDate), asc(bills.createdAt))
-    .limit(params.limit);
-  return rows.map((r) => toBillView(r, params.today));
-}
-
-async function getBillView(ctx: WalletContext, id: string, today: string): Promise<ApiBillView | null> {
-  const [row] = await ctx.db
-    .select(billColumns)
-    .from(bills)
-    .leftJoin(categories, and(eq(categories.id, bills.categoryId), eq(categories.walletId, bills.walletId)))
-    .where(and(eq(bills.id, id), eq(bills.walletId, ctx.walletId)))
-    .limit(1);
-  return row ? toBillView(row, today) : null;
-}
-
-export type BillUpdateResult =
-  | { outcome: 'not_found' }
-  | { outcome: 'conflict'; currentStatus: ApiBillView['status'] }
-  | { outcome: 'account_not_found' }
-  | { outcome: 'updated' | 'unchanged'; bill: ApiBillView };
-
-/**
- * Marca uma conta como paga (cria o lançamento real via `createTransaction`
- * e linka em `paid_transaction_id`) ou cancela. Idempotente: repetir
- * "paid" numa conta já paga devolve o mesmo lançamento (`unchanged`), sem
- * criar outro — reforçado pelo UNIQUE de `external_id`
- * (`bill-paid:<id>`), que barra corrida entre duas requisições.
- */
-export async function updateApiBillStatus(
-  ctx: WalletContext,
-  billId: string,
-  change: { status: 'paid'; paidDate: string; accountId?: string } | { status: 'canceled' },
-  today: string,
-): Promise<BillUpdateResult> {
-  const result = await ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
-    const txCtx: WalletContext = { ...ctx, db: tx };
-    const [bill] = await tx
-      .select()
-      .from(bills)
-      .where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)))
-      .for('update')
-      .limit(1);
-    if (!bill) return { outcome: 'not_found' };
-
-    if (change.status === 'canceled') {
-      if (bill.status === 'canceled') return { outcome: 'unchanged', bill: toBillView({ ...bill, categoryName: null }, today) };
-      if (bill.status === 'paid') return { outcome: 'conflict', currentStatus: bill.status };
-      await tx.update(bills).set({ status: 'canceled' }).where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
-      return { outcome: 'updated', bill: toBillView({ ...bill, status: 'canceled', categoryName: null }, today) };
-    }
-
-    if (bill.status === 'paid') return { outcome: 'unchanged', bill: toBillView({ ...bill, categoryName: null }, today) };
-    if (bill.status === 'canceled') return { outcome: 'conflict', currentStatus: bill.status };
-
-    let accountId = bill.accountId ?? undefined;
-    if (change.accountId) {
-      const account = await findAccount(txCtx, { id: change.accountId });
-      if (!account) return { outcome: 'account_not_found' };
-      accountId = account.id;
-    }
-
-    const input: NewTransactionInput = {
-      type: 'expense',
-      amountCents: bill.amountCents,
-      occurredOn: change.paidDate,
-      description: bill.description,
-      categoryId: bill.categoryId,
-      source: 'whatsapp',
-      apiKeyId: ctx.apiKeyId ?? null,
-      externalId: `bill-paid:${bill.id}`,
-      ...(accountId ? { accountId } : {}),
-    };
-    const created = await createTransaction(txCtx, input);
-    const paidAt = new Date();
-    await tx
-      .update(bills)
-      .set({ status: 'paid', paidTransactionId: created.id, paidAt, ...(accountId ? { accountId } : {}) })
-      .where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
-    return {
-      outcome: 'updated',
-      bill: toBillView(
-        { ...bill, status: 'paid', paidTransactionId: created.id, paidAt, accountId: accountId ?? null, categoryName: null },
-        today,
-      ),
-    };
-  });
-
-  // Recarrega com o nome da categoria (fora da transação).
-  if (result.outcome === 'updated' || result.outcome === 'unchanged') {
-    const fresh = await getBillView(ctx, billId, today);
-    if (fresh) return { outcome: result.outcome, bill: fresh };
-  }
-  return result;
-}
+// Contas a pagar: implementação única em `dal/bills.ts` (T3.6) — as rotas
+// `/api/v1/pendencias` e `/api/v1/bills*` importam de lá diretamente.

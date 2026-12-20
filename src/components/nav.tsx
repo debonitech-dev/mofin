@@ -11,6 +11,7 @@ import {
   Repeat,
   Upload,
   Settings,
+  Receipt,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -40,6 +41,7 @@ const moreItems = [
   { href: "/contas", label: "Contas e cartões", icon: Landmark },
   { href: "/categorias", label: "Categorias", icon: Tag },
   { href: "/recorrentes", label: "Recorrentes", icon: Repeat },
+  { href: "/contas-a-pagar", label: "Contas a pagar", icon: Receipt },
   { href: "/importar", label: "Importar extrato", icon: Upload },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
@@ -81,7 +83,7 @@ function NavLink({
  * das rotas). Em telas md+ vira uma barra de abas no topo (ver
  * `app-header.tsx`), e esta barra fica oculta.
  */
-export function BottomNav() {
+export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {}) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = React.useState(false);
 
@@ -106,7 +108,12 @@ export function BottomNav() {
         </div>
 
         {secondaryItems.map((item) => (
-          <NavLink key={item.href} {...item} active={isActive(pathname, item.href)} />
+          <div key={item.href} className="relative flex flex-1">
+            <NavLink {...item} active={isActive(pathname, item.href)} />
+            {item.href === "/orcamentos" && budgetBadge ? (
+              <span className="pointer-events-none absolute right-2 top-0.5">{budgetBadge}</span>
+            ) : null}
+          </div>
         ))}
 
         <Dialog open={moreOpen} onOpenChange={setMoreOpen}>

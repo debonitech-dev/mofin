@@ -174,7 +174,7 @@ export const resumoQuerySchema = z
   .strict();
 
 // ---------------------------------------------------------------------------
-// GET /api/v1/pendencias
+// GET /api/v1/pendencias e GET /api/v1/bills (mesmo contrato — §3.3)
 // ---------------------------------------------------------------------------
 
 export const pendenciasQuerySchema = z
@@ -184,6 +184,34 @@ export const pendenciasQuerySchema = z
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
   .strict();
+
+export const billsQuerySchema = pendenciasQuerySchema;
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/bills
+// ---------------------------------------------------------------------------
+
+export const createBillSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200),
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    due_date: isoDateSchema,
+    category: optionalName,
+    category_id: z.uuid().optional(),
+    account_id: z.uuid().optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if ((v.amount === undefined) === (v.amount_cents === undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['amount'], message: 'Informe exatamente um entre amount e amount_cents.' });
+    }
+    if (v.category !== undefined && v.category_id !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['category'], message: 'Informe category OU category_id, não ambos.' });
+    }
+  });
+
+export type CreateBillBody = z.infer<typeof createBillSchema>;
 
 // ---------------------------------------------------------------------------
 // PATCH /api/v1/bills/{id}

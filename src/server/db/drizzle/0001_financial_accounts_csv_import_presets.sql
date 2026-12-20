@@ -1,0 +1,1 @@
+ALTER TABLE "financial_accounts" ADD COLUMN "csv_import_presets" jsonb DEFAULT '[]'::jsonb NOT NULL;

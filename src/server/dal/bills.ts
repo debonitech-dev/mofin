@@ -1,0 +1,373 @@
+import 'server-only';
+import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
+import { bills, categories, financialAccounts } from '@/server/db/schema';
+import type { NewTransactionInput, WalletContext } from './context';
+import { createTransaction } from './transactions';
+
+/**
+ * CRUD de "Contas a pagar" (§2.2 `bills`, §3.3, §8 T3.6 — escopo Kafas).
+ *
+ * `overdue` NUNCA é armazenado: é sempre calculado na leitura
+ * (`due_date < hoje AND status = 'pending'`). Marcar como paga cria um
+ * `transactions` normal via `createTransaction` (mesmo caminho/dedup de
+ * T2.2/T2.5) e linka em `paid_transaction_id`.
+ *
+ * Esta é a implementação única (dono do arquivo). `dal/apiV1.ts` e as rotas
+ * `/api/v1/pendencias`, `/api/v1/bills`, `/api/v1/bills/{id}` importam
+ * daqui — nenhuma lógica de contas a pagar fica duplicada.
+ */
+
+export type Bill = typeof bills.$inferSelect;
+export type BillStatus = Bill['status'];
+
+export interface BillCategoryRef {
+  id: string;
+  name: string;
+}
+
+export interface BillView {
+  id: string;
+  description: string;
+  amountCents: number;
+  dueDate: string;
+  status: BillStatus;
+  /** Calculado: `status === 'pending' && dueDate < today`. Nunca armazenado. */
+  isOverdue: boolean;
+  category: BillCategoryRef | null;
+  accountId: string | null;
+  paidTransactionId: string | null;
+  paidAt: Date | null;
+  createdAt: Date;
+}
+
+const billColumns = {
+  id: bills.id,
+  description: bills.description,
+  amountCents: bills.amountCents,
+  dueDate: bills.dueDate,
+  status: bills.status,
+  categoryId: bills.categoryId,
+  categoryName: categories.name,
+  accountId: bills.accountId,
+  paidTransactionId: bills.paidTransactionId,
+  paidAt: bills.paidAt,
+  createdAt: bills.createdAt,
+};
+
+type BillRow = {
+  id: string;
+  description: string;
+  amountCents: number;
+  dueDate: string;
+  status: BillStatus;
+  categoryId: string | null;
+  categoryName: string | null;
+  accountId: string | null;
+  paidTransactionId: string | null;
+  paidAt: Date | null;
+  createdAt: Date;
+};
+
+function toBillView(r: BillRow, today: string): BillView {
+  return {
+    id: r.id,
+    description: r.description,
+    amountCents: r.amountCents,
+    dueDate: r.dueDate,
+    status: r.status,
+    isOverdue: r.status === 'pending' && r.dueDate < today,
+    category: r.categoryId && r.categoryName ? { id: r.categoryId, name: r.categoryName } : null,
+    accountId: r.accountId,
+    paidTransactionId: r.paidTransactionId,
+    paidAt: r.paidAt,
+    createdAt: r.createdAt,
+  };
+}
+
+function billQuery(ctx: WalletContext) {
+  return ctx.db
+    .select(billColumns)
+    .from(bills)
+    .leftJoin(categories, and(eq(categories.id, bills.categoryId), eq(categories.walletId, bills.walletId)));
+}
+
+async function accountExistsInWallet(ctx: WalletContext, accountId: string): Promise<boolean> {
+  const [row] = await ctx.db
+    .select({ id: financialAccounts.id })
+    .from(financialAccounts)
+    .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
+    .limit(1);
+  return Boolean(row);
+}
+
+async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: string): Promise<void> {
+  if (!(await accountExistsInWallet(ctx, accountId))) throw new Error('Conta não encontrada.');
+}
+
+async function assertCategoryBelongsToWallet(ctx: WalletContext, categoryId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
+    .limit(1);
+  if (!row) throw new Error('Categoria não encontrada.');
+}
+
+// ---------------------------------------------------------------------------
+// Leitura
+// ---------------------------------------------------------------------------
+
+export interface ListBillsFilter {
+  /** `pending` (default) | `paid` | `canceled` | `overdue` (pendente e vencida) | `all`. */
+  status?: BillStatus | 'overdue' | 'all';
+  /** Hoje em `America/Sao_Paulo` (YYYY-MM-DD) — quem chama calcula, para não acoplar fuso aqui. */
+  today: string;
+  /** Vencimento até esta data (inclusive) — ex.: "próximos N dias" já resolvido pelo chamador. */
+  dueUntil?: string;
+  limit?: number;
+}
+
+/** Lista contas a pagar da carteira, filtradas por status e/ou vencimento. */
+export async function listBills(ctx: WalletContext, filter: ListBillsFilter): Promise<BillView[]> {
+  const status = filter.status ?? 'pending';
+  const statusFilter =
+    status === 'all'
+      ? undefined
+      : status === 'overdue'
+        ? and(eq(bills.status, 'pending'), lt(bills.dueDate, filter.today))
+        : eq(bills.status, status);
+
+  const rows = await billQuery(ctx)
+    .where(
+      and(
+        eq(bills.walletId, ctx.walletId),
+        statusFilter,
+        filter.dueUntil ? lte(bills.dueDate, filter.dueUntil) : undefined,
+      ),
+    )
+    .orderBy(asc(bills.dueDate), asc(bills.createdAt))
+    .limit(Math.min(Math.max(filter.limit ?? 100, 1), 200));
+  return rows.map((r) => toBillView(r, filter.today));
+}
+
+/** Busca uma conta a pagar da carteira por id; `null` se não existir/for de outra carteira. */
+export async function getBill(ctx: WalletContext, id: string, today: string): Promise<BillView | null> {
+  const [row] = await billQuery(ctx)
+    .where(and(eq(bills.id, id), eq(bills.walletId, ctx.walletId)))
+    .limit(1);
+  return row ? toBillView(row, today) : null;
+}
+
+/**
+ * Totais de contas a pagar pendentes para `GET /api/v1/resumo` (e para o
+ * dashboard): soma/contagem das que vencem no período `[from, to]`, e das
+ * já vencidas até `today` (independente do período). Função única — quem
+ * precisar desses números importa daqui, sem repetir a query.
+ */
+export interface BillTotals {
+  pendingCents: number;
+  pendingCount: number;
+  overdueCents: number;
+  overdueCount: number;
+}
+
+export async function getBillTotals(
+  ctx: WalletContext,
+  params: { from: string; to: string; today: string },
+): Promise<BillTotals> {
+  const [pending] = await ctx.db
+    .select({
+      total: sql<string>`coalesce(sum(${bills.amountCents}), 0)`,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(bills)
+    .where(
+      and(
+        eq(bills.walletId, ctx.walletId),
+        eq(bills.status, 'pending'),
+        gte(bills.dueDate, params.from),
+        lte(bills.dueDate, params.to),
+      ),
+    );
+  const [overdue] = await ctx.db
+    .select({
+      total: sql<string>`coalesce(sum(${bills.amountCents}), 0)`,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(bills)
+    .where(and(eq(bills.walletId, ctx.walletId), eq(bills.status, 'pending'), lt(bills.dueDate, params.today)));
+
+  return {
+    pendingCents: Number(pending?.total ?? 0),
+    pendingCount: Number(pending?.count ?? 0),
+    overdueCents: Number(overdue?.total ?? 0),
+    overdueCount: Number(overdue?.count ?? 0),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Criação e edição
+// ---------------------------------------------------------------------------
+
+export interface NewBillInput {
+  description: string;
+  amountCents: number;
+  dueDate: string;
+  categoryId?: string | null;
+  accountId?: string | null;
+}
+
+/** Cria uma conta a pagar (`status = 'pending'`). */
+export async function createBill(ctx: WalletContext, input: NewBillInput): Promise<Bill> {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
+    throw new Error('O valor da conta precisa ser maior que zero.');
+  }
+  if (input.categoryId) await assertCategoryBelongsToWallet(ctx, input.categoryId);
+  if (input.accountId) await assertAccountBelongsToWallet(ctx, input.accountId);
+
+  const [row] = await ctx.db
+    .insert(bills)
+    .values({
+      walletId: ctx.walletId,
+      createdByUserId: ctx.userId,
+      description: input.description,
+      amountCents: input.amountCents,
+      dueDate: input.dueDate,
+      categoryId: input.categoryId ?? null,
+      accountId: input.accountId ?? null,
+    })
+    .returning();
+  if (!row) throw new Error('Falha ao criar a conta a pagar.');
+  return row;
+}
+
+export interface BillPatch {
+  description?: string;
+  amountCents?: number;
+  dueDate?: string;
+  categoryId?: string | null;
+  accountId?: string | null;
+}
+
+/** Edita os campos de uma conta a pagar ainda pendente. Lança se não existir/já estiver paga/cancelada. */
+export async function updateBill(ctx: WalletContext, id: string, patch: BillPatch): Promise<Bill> {
+  if (patch.amountCents !== undefined && (!Number.isSafeInteger(patch.amountCents) || patch.amountCents <= 0)) {
+    throw new Error('O valor da conta precisa ser maior que zero.');
+  }
+  if (patch.categoryId) await assertCategoryBelongsToWallet(ctx, patch.categoryId);
+  if (patch.accountId) await assertAccountBelongsToWallet(ctx, patch.accountId);
+
+  return ctx.db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(bills)
+      .where(and(eq(bills.id, id), eq(bills.walletId, ctx.walletId)))
+      .for('update')
+      .limit(1);
+    if (!current) throw new Error('Conta a pagar não encontrada.');
+    if (current.status !== 'pending') throw new Error('Só é possível editar uma conta pendente.');
+
+    const values: Partial<typeof bills.$inferInsert> = {};
+    if (patch.description !== undefined) values.description = patch.description;
+    if (patch.amountCents !== undefined) values.amountCents = patch.amountCents;
+    if (patch.dueDate !== undefined) values.dueDate = patch.dueDate;
+    if (patch.categoryId !== undefined) values.categoryId = patch.categoryId;
+    if (patch.accountId !== undefined) values.accountId = patch.accountId;
+
+    const [row] = await tx
+      .update(bills)
+      .set(values)
+      .where(and(eq(bills.id, id), eq(bills.walletId, ctx.walletId)))
+      .returning();
+    if (!row) throw new Error('Conta a pagar não encontrada.');
+    return row;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Marcar como paga / cancelar
+// ---------------------------------------------------------------------------
+
+export type BillUpdateResult =
+  | { outcome: 'not_found' }
+  | { outcome: 'conflict'; currentStatus: BillStatus }
+  | { outcome: 'account_not_found' }
+  | { outcome: 'updated' | 'unchanged'; bill: BillView };
+
+/**
+ * Marca uma conta como paga (cria o lançamento real via `createTransaction`,
+ * linkando em `paid_transaction_id`) ou cancela. Idempotente: repetir "paid"
+ * numa conta já paga devolve o mesmo lançamento (`unchanged`), sem criar
+ * outro — reforçado pelo UNIQUE de `external_id` (`bill-paid:<id>`), que
+ * barra corrida entre duas requisições/cliques simultâneos.
+ */
+export async function markBillStatus(
+  ctx: WalletContext,
+  billId: string,
+  change: { status: 'paid'; paidDate: string; accountId?: string } | { status: 'canceled' },
+  today: string,
+): Promise<BillUpdateResult> {
+  const result = await ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const [bill] = await tx
+      .select()
+      .from(bills)
+      .where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)))
+      .for('update')
+      .limit(1);
+    if (!bill) return { outcome: 'not_found' };
+
+    if (change.status === 'canceled') {
+      if (bill.status === 'canceled') return { outcome: 'unchanged', bill: toBillView({ ...bill, categoryName: null }, today) };
+      if (bill.status === 'paid') return { outcome: 'conflict', currentStatus: bill.status };
+      await tx.update(bills).set({ status: 'canceled' }).where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
+      return { outcome: 'updated', bill: toBillView({ ...bill, status: 'canceled', categoryName: null }, today) };
+    }
+
+    if (bill.status === 'paid') return { outcome: 'unchanged', bill: toBillView({ ...bill, categoryName: null }, today) };
+    if (bill.status === 'canceled') return { outcome: 'conflict', currentStatus: bill.status };
+
+    let accountId = bill.accountId ?? undefined;
+    if (change.accountId) {
+      if (!(await accountExistsInWallet(txCtx, change.accountId))) return { outcome: 'account_not_found' };
+      accountId = change.accountId;
+    }
+
+    const input: NewTransactionInput = {
+      type: 'expense',
+      amountCents: bill.amountCents,
+      occurredOn: change.paidDate,
+      description: bill.description,
+      categoryId: bill.categoryId,
+      source: 'whatsapp',
+      apiKeyId: ctx.apiKeyId ?? null,
+      externalId: `bill-paid:${bill.id}`,
+      ...(accountId ? { accountId } : {}),
+    };
+    const created = await createTransaction(txCtx, input);
+    const paidAt = new Date();
+    await tx
+      .update(bills)
+      .set({ status: 'paid', paidTransactionId: created.id, paidAt, ...(accountId ? { accountId } : {}) })
+      .where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
+    return {
+      outcome: 'updated',
+      bill: toBillView(
+        { ...bill, status: 'paid', paidTransactionId: created.id, paidAt, accountId: accountId ?? null, categoryName: null },
+        today,
+      ),
+    };
+  });
+
+  // Recarrega com o nome da categoria (fora da transação).
+  if (result.outcome === 'updated' || result.outcome === 'unchanged') {
+    const fresh = await getBill(ctx, billId, today);
+    if (fresh) return { outcome: result.outcome, bill: fresh };
+  }
+  return result;
+}
+
+/** Cancela uma conta pendente. Açúcar sobre `markBillStatus`. */
+export async function cancelBill(ctx: WalletContext, billId: string, today: string): Promise<BillUpdateResult> {
+  return markBillStatus(ctx, billId, { status: 'canceled' }, today);
+}

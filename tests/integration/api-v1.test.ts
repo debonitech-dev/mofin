@@ -13,8 +13,9 @@ const health = await import('@/app/api/v1/health/route');
 const lancamentos = await import('@/app/api/v1/lancamentos/route');
 const resumo = await import('@/app/api/v1/resumo/route');
 const pendencias = await import('@/app/api/v1/pendencias/route');
+const billsRoute = await import('@/app/api/v1/bills/route');
 const billRoute = await import('@/app/api/v1/bills/[id]/route');
-const { todayIso } = await import('@/server/api/schemas');
+const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
 let invalidLimiter: InMemoryRateLimiter;
@@ -418,6 +419,46 @@ describe('contas a pagar: resumo, pendências e PATCH', () => {
     expect(overdue.data[0]).toMatchObject({ id: overdueBillId, is_overdue: true });
     const soon = await (await pendencias.GET(req('/pendencias?due_within_days=0', { key: ownerKey }), noParams)).json();
     expect(soon.count).toBe(2);
+  });
+
+  it('POST /bills cria pendente; GET /bills lista e filtra por due_within_days; escopo bills:write exigido', async () => {
+    const today = todayIso();
+    const farDueDate = addToIsoDate(today, { days: 300 });
+    const createRes = await billsRoute.POST(
+      req('/bills', {
+        method: 'POST',
+        key: ownerKey,
+        body: { description: 'Internet', amount: '99.90', due_date: farDueDate, category: 'Mercado' },
+      }),
+      noParams,
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.bill).toMatchObject({ status: 'pending', amount_cents: 9990, due_date: farDueDate });
+    expect(created.category_status).toBe('matched');
+
+    const listed = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
+    expect(listed.data.some((b: { id: string }) => b.id === created.bill.id)).toBe(true);
+
+    const soon = await (await billsRoute.GET(req('/bills?due_within_days=1', { key: ownerKey }), noParams)).json();
+    expect(soon.data.some((b: { id: string }) => b.id === created.bill.id)).toBe(false);
+
+    const withinRange = await (
+      await billsRoute.GET(req('/bills?due_within_days=366', { key: ownerKey }), noParams)
+    ).json();
+    expect(withinRange.data.some((b: { id: string }) => b.id === created.bill.id)).toBe(true);
+
+    const noScope = await billsRoute.POST(
+      req('/bills', { method: 'POST', key: memberReadOnlyKey, body: { description: 'x', amount: '1.00', due_date: farDueDate } }),
+      noParams,
+    );
+    expect(noScope.status).toBe(403);
+
+    const invalid = await billsRoute.POST(
+      req('/bills', { method: 'POST', key: ownerKey, body: { description: 'x', due_date: farDueDate } }),
+      noParams,
+    );
+    expect(invalid.status).toBe(400);
   });
 
   it('PATCH paid cria 1 lançamento ligado; repetir é idempotente; outra carteira ⇒ 404', async () => {
