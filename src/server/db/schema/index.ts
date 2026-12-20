@@ -1,5 +1,14 @@
-// Barrel de schema Drizzle. As tabelas de domínio e de autenticação (ver
-// .omc/plans/autopilot-impl.md §2) são adicionadas pela Onda 1 (T1.1).
-// Este arquivo existe desde a Onda 0 (T0.2) para que `drizzle.config.ts` e
-// `server/db/client.ts` tenham um ponto de import estável.
-export {};
+// Barrel do schema Drizzle (.omc/plans/autopilot-impl.md §2).
+export * from './enums';
+export * from './wallets';
+export * from './auth';
+export * from './walletInvitations';
+export * from './financialAccounts';
+export * from './categories';
+export * from './recurringRules';
+export * from './apiKeys';
+export * from './importBatches';
+export * from './transactions';
+export * from './importRows';
+export * from './bills';
+export * from './budgets';
