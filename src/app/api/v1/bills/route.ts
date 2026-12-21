@@ -12,7 +12,7 @@ import {
   zodErrorMessage,
 } from '@/server/api/schemas';
 import { serializeBill } from '@/server/api/serialize';
-import { createBill, getBill, listBills } from '@/server/dal/bills';
+import { createBill, createRecurringBill, getBill, listBills } from '@/server/dal/bills';
 import { type CategoryRef, findCategoryById, resolveCategoryByName } from '@/server/dal/apiV1';
 
 /**
@@ -78,15 +78,24 @@ export const POST = apiRoute('v1.bills.create', 'bills:write', async (request, a
     else suggestions = resolved.suggestions;
   }
 
+  const billFields = {
+    description: body.description,
+    amountCents,
+    dueDate: body.due_date,
+    categoryId: category?.id ?? null,
+    accountId: body.account_id ?? null,
+  };
+
   let created;
+  let recurrence: { recurrence_id: string; occurrences_created: number } | undefined;
   try {
-    created = await createBill(ctx, {
-      description: body.description,
-      amountCents,
-      dueDate: body.due_date,
-      categoryId: category?.id ?? null,
-      accountId: body.account_id ?? null,
-    });
+    if (body.recurrence) {
+      const result = await createRecurringBill(ctx, { ...billFields, recurrence: body.recurrence });
+      created = result.first;
+      recurrence = { recurrence_id: result.recurrenceId, occurrences_created: result.occurrencesCreated };
+    } else {
+      created = await createBill(ctx, billFields);
+    }
   } catch (error) {
     if (error instanceof Error && error.message === 'Conta não encontrada.') {
       return apiError(422, 'account_not_found', 'account_id não encontrada.');
@@ -101,6 +110,7 @@ export const POST = apiRoute('v1.bills.create', 'bills:write', async (request, a
       bill: view ? serializeBill(view, today) : { id: created.id },
       category_status: category ? 'matched' : 'needs_review',
       category_suggestions: category ? [] : suggestions,
+      ...(recurrence ?? {}),
     },
     201,
   );

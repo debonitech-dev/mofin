@@ -461,6 +461,69 @@ describe('contas a pagar: resumo, pendências e PATCH', () => {
     expect(invalid.status).toBe(400);
   });
 
+  it('POST /bills com recurrence.occurrences cria toda a série de uma vez, ligada por recurrence_id', async () => {
+    const today = todayIso();
+    const dueDate = addToIsoDate(today, { days: 310 });
+    const res = await billsRoute.POST(
+      req('/bills', {
+        method: 'POST',
+        key: ownerKey,
+        body: {
+          description: 'Prestação',
+          amount: '1242.07',
+          due_date: dueDate,
+          recurrence: { frequency: 'monthly', occurrences: 3 },
+        },
+      }),
+      noParams,
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.occurrences_created).toBe(3);
+    expect(body.recurrence_id).toBeTruthy();
+    expect(body.bill).toMatchObject({ due_date: dueDate, recurrence_id: body.recurrence_id });
+
+    const series = await db.select().from(bills).where(eq(bills.recurrenceId, body.recurrence_id));
+    expect(series).toHaveLength(3);
+    expect(series.map((b) => b.dueDate).sort()).toEqual(
+      [dueDate, addToIsoDate(dueDate, { months: 1 }), addToIsoDate(dueDate, { months: 2 })].sort(),
+    );
+  });
+
+  it('POST /bills com recurrence sem occurrences cria só a 1ª; pagar gera a próxima automaticamente', async () => {
+    const today = todayIso();
+    const dueDate = addToIsoDate(today, { days: 320 });
+    const res = await billsRoute.POST(
+      req('/bills', {
+        method: 'POST',
+        key: ownerKey,
+        body: {
+          description: 'Aluguel',
+          amount: '2000.00',
+          due_date: dueDate,
+          recurrence: { frequency: 'monthly' },
+        },
+      }),
+      noParams,
+    );
+    const body = await res.json();
+    expect(body.occurrences_created).toBe(1);
+    const recurrenceId = body.recurrence_id as string;
+
+    const pay = await billRoute.PATCH(
+      req(`/bills/${body.bill.id}`, { method: 'PATCH', key: ownerKey, body: { status: 'paid' } }),
+      { params: Promise.resolve({ id: body.bill.id as string }) },
+    );
+    expect(pay.status).toBe(200);
+
+    const series = await db.select().from(bills).where(eq(bills.recurrenceId, recurrenceId));
+    expect(series).toHaveLength(2);
+    expect(series.find((b) => b.id !== body.bill.id)).toMatchObject({
+      status: 'pending',
+      dueDate: addToIsoDate(dueDate, { months: 1 }),
+    });
+  });
+
   it('PATCH paid cria 1 lançamento ligado; repetir é idempotente; outra carteira ⇒ 404', async () => {
     const patch = (id: string, body: unknown, key = ownerKey) =>
       billRoute.PATCH(req(`/bills/${id}`, { method: 'PATCH', key, body }), { params: Promise.resolve({ id }) });

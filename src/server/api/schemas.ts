@@ -191,6 +191,14 @@ export const billsQuerySchema = pendenciasQuerySchema;
 // POST /api/v1/bills
 // ---------------------------------------------------------------------------
 
+/** `occurrences` omitido = série sem fim (ver `createRecurringBill` em `dal/bills.ts`). */
+const billRecurrenceSchema = z
+  .object({
+    frequency: z.enum(['monthly']),
+    occurrences: z.number().int().min(1).max(120).optional(),
+  })
+  .strict();
+
 export const createBillSchema = z
   .object({
     description: z.string().trim().min(1).max(200),
@@ -200,6 +208,7 @@ export const createBillSchema = z
     category: optionalName,
     category_id: z.uuid().optional(),
     account_id: z.uuid().optional(),
+    recurrence: billRecurrenceSchema.optional(),
   })
   .strict()
   .superRefine((v, ctx) => {

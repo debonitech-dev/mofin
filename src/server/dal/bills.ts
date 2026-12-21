@@ -1,6 +1,7 @@
 import 'server-only';
 import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
-import { bills, categories, financialAccounts } from '@/server/db/schema';
+import { addToIsoDate } from '@/server/api/schemas';
+import { billRecurrences, bills, categories, financialAccounts } from '@/server/db/schema';
 import type { NewTransactionInput, WalletContext } from './context';
 import { createTransaction } from './transactions';
 
@@ -38,6 +39,7 @@ export interface BillView {
   paidTransactionId: string | null;
   paidAt: Date | null;
   createdAt: Date;
+  recurrenceId: string | null;
 }
 
 const billColumns = {
@@ -52,6 +54,7 @@ const billColumns = {
   paidTransactionId: bills.paidTransactionId,
   paidAt: bills.paidAt,
   createdAt: bills.createdAt,
+  recurrenceId: bills.recurrenceId,
 };
 
 type BillRow = {
@@ -66,6 +69,7 @@ type BillRow = {
   paidTransactionId: string | null;
   paidAt: Date | null;
   createdAt: Date;
+  recurrenceId: string | null;
 };
 
 function toBillView(r: BillRow, today: string): BillView {
@@ -81,6 +85,7 @@ function toBillView(r: BillRow, today: string): BillView {
     paidTransactionId: r.paidTransactionId,
     paidAt: r.paidAt,
     createdAt: r.createdAt,
+    recurrenceId: r.recurrenceId,
   };
 }
 
@@ -215,6 +220,7 @@ export interface NewBillInput {
   dueDate: string;
   categoryId?: string | null;
   accountId?: string | null;
+  recurrenceId?: string | null;
 }
 
 /** Cria uma conta a pagar (`status = 'pending'`). */
@@ -235,10 +241,73 @@ export async function createBill(ctx: WalletContext, input: NewBillInput): Promi
       dueDate: input.dueDate,
       categoryId: input.categoryId ?? null,
       accountId: input.accountId ?? null,
+      recurrenceId: input.recurrenceId ?? null,
     })
     .returning();
   if (!row) throw new Error('Falha ao criar a conta a pagar.');
   return row;
+}
+
+export type BillRecurrenceFrequency = (typeof billRecurrences.$inferSelect)['frequency'];
+
+/** Soma uma ocorrência da frequência à data (só `monthly` por enquanto — ver `recurrence.frequency` na API). */
+function nextDueDate(dueDate: string, frequency: BillRecurrenceFrequency): string {
+  if (frequency === 'weekly') return addToIsoDate(dueDate, { days: 7 });
+  if (frequency === 'yearly') return addToIsoDate(dueDate, { years: 1 });
+  return addToIsoDate(dueDate, { months: 1 });
+}
+
+export interface NewRecurringBillInput extends NewBillInput {
+  recurrence: { frequency: BillRecurrenceFrequency; occurrences?: number };
+}
+
+export interface CreatedRecurringBill {
+  first: Bill;
+  recurrenceId: string;
+  occurrencesCreated: number;
+}
+
+/**
+ * Cria a série de uma conta recorrente (`recurrence` em `POST /api/v1/bills`).
+ * Com `occurrences`, cria todas as contas da série de uma vez (vencimentos
+ * sucessivos a partir de `dueDate`). Sem `occurrences`, cria só a primeira —
+ * a próxima é gerada ao pagar a atual (ver `markBillStatus`).
+ */
+export async function createRecurringBill(
+  ctx: WalletContext,
+  input: NewRecurringBillInput,
+): Promise<CreatedRecurringBill> {
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
+    throw new Error('O valor da conta precisa ser maior que zero.');
+  }
+  if (input.categoryId) await assertCategoryBelongsToWallet(ctx, input.categoryId);
+  if (input.accountId) await assertAccountBelongsToWallet(ctx, input.accountId);
+
+  const occurrences = input.recurrence.occurrences;
+
+  return ctx.db.transaction(async (tx) => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const [recurrence] = await tx
+      .insert(billRecurrences)
+      .values({
+        walletId: ctx.walletId,
+        frequency: input.recurrence.frequency,
+        occurrences: occurrences ?? null,
+      })
+      .returning();
+    if (!recurrence) throw new Error('Falha ao criar a recorrência.');
+
+    const count = occurrences && occurrences > 1 ? occurrences : 1;
+    let dueDate = input.dueDate;
+    let first: Bill | undefined;
+    for (let i = 0; i < count; i += 1) {
+      const row = await createBill(txCtx, { ...input, dueDate, recurrenceId: recurrence.id });
+      if (i === 0) first = row;
+      dueDate = nextDueDate(dueDate, input.recurrence.frequency);
+    }
+    if (!first) throw new Error('Falha ao criar a conta a pagar.');
+    return { first, recurrenceId: recurrence.id, occurrencesCreated: count };
+  });
 }
 
 export interface BillPatch {
@@ -350,6 +419,28 @@ export async function markBillStatus(
       .update(bills)
       .set({ status: 'paid', paidTransactionId: created.id, paidAt, ...(accountId ? { accountId } : {}) })
       .where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
+
+    // Série sem fim (ver `createRecurringBill`): paga a atual, gera a próxima.
+    if (bill.recurrenceId) {
+      const [recurrence] = await tx
+        .select()
+        .from(billRecurrences)
+        .where(and(eq(billRecurrences.id, bill.recurrenceId), eq(billRecurrences.walletId, ctx.walletId)))
+        .limit(1);
+      if (recurrence && recurrence.occurrences === null) {
+        await tx.insert(bills).values({
+          walletId: ctx.walletId,
+          createdByUserId: bill.createdByUserId,
+          description: bill.description,
+          amountCents: bill.amountCents,
+          dueDate: nextDueDate(bill.dueDate, recurrence.frequency),
+          categoryId: bill.categoryId,
+          accountId: accountId ?? null,
+          recurrenceId: recurrence.id,
+        });
+      }
+    }
+
     return {
       outcome: 'updated',
       bill: toBillView(
@@ -370,4 +461,17 @@ export async function markBillStatus(
 /** Cancela uma conta pendente. Açúcar sobre `markBillStatus`. */
 export async function cancelBill(ctx: WalletContext, billId: string, today: string): Promise<BillUpdateResult> {
   return markBillStatus(ctx, billId, { status: 'canceled' }, today);
+}
+
+/**
+ * Cancela todas as contas ainda pendentes de uma série (`recurrence_id`) —
+ * as já pagas ou canceladas não são tocadas. Retorna quantas foram canceladas.
+ */
+export async function cancelBillSeries(ctx: WalletContext, recurrenceId: string): Promise<number> {
+  const rows = await ctx.db
+    .update(bills)
+    .set({ status: 'canceled' })
+    .where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, recurrenceId), eq(bills.status, 'pending')))
+    .returning({ id: bills.id });
+  return rows.length;
 }

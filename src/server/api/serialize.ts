@@ -58,5 +58,6 @@ export function serializeBill(b: BillView, today: string) {
     account_id: b.accountId,
     paid_transaction_id: b.paidTransactionId,
     paid_at: b.paidAt ? b.paidAt.toISOString() : null,
+    recurrence_id: b.recurrenceId,
   };
 }

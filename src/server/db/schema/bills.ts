@@ -6,6 +6,7 @@ import {
   foreignKey,
   index,
   pgTable,
+  smallint,
   text,
   timestamp,
   unique,
@@ -14,11 +15,36 @@ import {
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { users } from './auth';
 import { categories } from './categories';
-import { billStatus } from './enums';
+import { billStatus, recurringFrequency } from './enums';
 import { financialAccounts } from './financialAccounts';
 import { recurringRules } from './recurringRules';
 import { transactions } from './transactions';
 import { wallets } from './wallets';
+
+/**
+ * Série de "contas a pagar" recorrentes (API `POST /api/v1/bills`, campo
+ * `recurrence`). Distinta de `recurring_rules` (que gera `transactions`
+ * diretamente, ex.: fatura de cartão): aqui cada ocorrência é uma `bills`
+ * normal, criada de uma vez (quando `occurrences` é informado) ou uma de
+ * cada vez ao pagar a anterior (quando a série não tem fim).
+ */
+export const billRecurrences = pgTable(
+  'bill_recurrences',
+  {
+    id: idColumn(),
+    walletId: uuid('wallet_id')
+      .notNull()
+      .references(() => wallets.id),
+    frequency: recurringFrequency('frequency').notNull(),
+    /** `null` = sem fim (gera a próxima ao pagar a atual). */
+    occurrences: smallint('occurrences'),
+    createdAt: createdAtColumn(),
+  },
+  (t) => [
+    check('bill_recurrences_occurrences_positive', sql`${t.occurrences} is null or ${t.occurrences} > 0`),
+    unique('bill_recurrences_wallet_id_id_uq').on(t.walletId, t.id),
+  ],
+);
 
 /**
  * "Conta a pagar" (escopo Kafas). "overdue" é calculado no SELECT
@@ -45,6 +71,8 @@ export const bills = pgTable(
     paidTransactionId: uuid('paid_transaction_id'),
     /** Opcional: conta gerada por uma regra recorrente (ex.: fatura mensal). */
     recurringRuleId: uuid('recurring_rule_id'),
+    /** Opcional: série de ocorrências criada via `recurrence` na API (ver `billRecurrences`). */
+    recurrenceId: uuid('recurrence_id'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
@@ -71,8 +99,15 @@ export const bills = pgTable(
       columns: [t.walletId, t.recurringRuleId],
       foreignColumns: [recurringRules.walletId, recurringRules.id],
     }),
+    foreignKey({
+      name: 'bills_recurrence_fk',
+      columns: [t.walletId, t.recurrenceId],
+      foreignColumns: [billRecurrences.walletId, billRecurrences.id],
+    }),
     unique('bills_wallet_id_id_uq').on(t.walletId, t.id),
     // Consulta de pendências (o Kafas faz polling nisso).
     index('bills_wallet_status_due_idx').on(t.walletId, t.status, t.dueDate),
+    // Série de uma conta recorrente, em ordem de vencimento.
+    index('bills_recurrence_due_idx').on(t.recurrenceId, t.dueDate),
   ],
 );

@@ -336,6 +336,7 @@ Não exige `Idempotency-Key`. Para evitar duplicidade, o assistente deve consult
 | `due_date` | sim | `YYYY-MM-DD` |
 | `category` ou `category_id` | não | Só categorias de despesa |
 | `account_id` | não | UUID de conta |
+| `recurrence` | não | Ver abaixo |
 
 ```bash
 curl -s -X POST https://<app>.vercel.app/api/v1/bills \
@@ -348,13 +349,34 @@ Resposta `201`:
 
 ```json
 {
-  "bill": { "id": "7c1e…", "description": "Energia", "amount_cents": 18900, "amount": "189.00", "due_date": "2026-12-22", "status": "pending", "is_overdue": false, "days_until_due": 2, "category": { "id": "…", "name": "Contas da casa" }, "account_id": null, "paid_transaction_id": null, "paid_at": null },
+  "bill": { "id": "7c1e…", "description": "Energia", "amount_cents": 18900, "amount": "189.00", "due_date": "2026-12-22", "status": "pending", "is_overdue": false, "days_until_due": 2, "category": { "id": "…", "name": "Contas da casa" }, "account_id": null, "paid_transaction_id": null, "paid_at": null, "recurrence_id": null },
   "category_status": "matched",
   "category_suggestions": []
 }
 ```
 
 Categoria não encontrada por nome não bloqueia a criação. A conta fica sem categoria, com `category_status: "needs_review"` e sugestões.
+
+**Recorrência (`recurrence`, opcional):**
+
+```json
+{ "frequency": "monthly", "occurrences": 12 }
+```
+
+- `frequency`: só `monthly` por enquanto (futuro: `weekly`, `yearly`).
+- `occurrences`: número de parcelas (1–120). Se omitido, a série não tem fim: a próxima conta é gerada automaticamente ao pagar a atual.
+- Cada ocorrência é uma `bill` normal, ligada pelo mesmo `recurrence_id`; editável (`PATCH`) ou cancelável individualmente, sem afetar as demais.
+- Com `occurrences`, a resposta cria todas as contas da série de uma vez (vencimentos mensais sucessivos a partir de `due_date`) e retorna a **primeira**:
+
+```json
+{
+  "bill": { "id": "7c1e…", "description": "Ag Prestação Habitação", "due_date": "2026-12-21", "recurrence_id": "9a2f…", "…": "…" },
+  "category_status": "matched",
+  "category_suggestions": [],
+  "recurrence_id": "9a2f…",
+  "occurrences_created": 12
+}
+```
 
 ### PATCH /api/v1/bills/{id}
 
