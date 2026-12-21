@@ -1,8 +1,8 @@
 import { CalendarClock } from 'lucide-react';
-import Link from 'next/link';
 
 import { BillActions } from '@/components/forms/bill-actions';
 import { NewBillDialog } from '@/components/forms/new-bill-dialog';
+import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -27,18 +27,6 @@ function formatIsoDate(iso: string): string {
 
 function currentMonth(): string {
   return todayIso().slice(0, 7);
-}
-
-function shiftMonth(month: string, delta: number): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1 + delta, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatMonthLabel(month: string): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1, 1));
-  return new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
 export const instant = false;
@@ -80,21 +68,12 @@ export default async function ContasAPagarPage({
         <NewBillDialog accounts={accountOptions} categories={categoryOptions} />
       </div>
 
-      <div data-testid="bills-month-selector" className="flex items-center justify-between gap-2 text-sm">
-        <Link
-          href={`/contas-a-pagar?mes=${shiftMonth(month, -1)}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          ← Mês anterior
-        </Link>
-        <span className="font-medium capitalize">{formatMonthLabel(month)}</span>
-        <Link
-          href={`/contas-a-pagar?mes=${shiftMonth(month, 1)}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          Próximo mês →
-        </Link>
-      </div>
+      <MonthSelector
+        testId="bills-month-selector"
+        month={month}
+        label={formatMonthLabel(month)}
+        basePath="/contas-a-pagar"
+      />
 
       {sortedOverdue.length > 0 ? (
         <div className="space-y-2">
@@ -126,10 +105,10 @@ function BillList({ bills }: { bills: BillView[] }) {
       {bills.map((bill) => (
         <li key={bill.id}>
           <Card className={bill.isOverdue ? 'border-destructive/50 bg-destructive/5' : undefined}>
-            <CardContent className="flex items-center justify-between gap-3">
+            <CardContent className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2">
-                  <p className="truncate font-medium">{bill.description}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-medium break-words">{bill.description}</p>
                   {bill.isOverdue ? (
                     <Badge variant="destructive" className="shrink-0">
                       Vencida
@@ -179,9 +158,9 @@ async function ResolvedBillsSection({
         {resolved.map((bill) => (
           <li
             key={bill.id}
-            className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-border p-3"
+            className="flex items-start justify-between gap-2 rounded-xl border border-dashed border-border p-3"
           >
-            <span className="min-w-0 truncate text-muted-foreground">{bill.description}</span>
+            <span className="min-w-0 break-words text-muted-foreground">{bill.description}</span>
             <div className="flex shrink-0 items-center gap-2">
               <Badge variant="secondary">{STATUS_LABELS[bill.status]}</Badge>
               <span className="font-mono text-xs text-muted-foreground">{formatBRL(bill.amountCents)}</span>

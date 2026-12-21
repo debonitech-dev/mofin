@@ -30,11 +30,14 @@ export function CategoryForm({
   defaultValues,
   parentOptions,
   onSuccess,
+  locked,
 }: {
   defaultValues?: CategoryFormValues;
   /** Categorias de 1º nível do mesmo `kind` elegíveis como pai. */
   parentOptions: CategoryParentOption[];
   onSuccess?: () => void;
+  /** Categoria de sistema: nome/tipo/pai fixos, só a cor pode mudar. */
+  locked?: boolean;
 }) {
   const isEdit = Boolean(defaultValues?.id);
   const action = isEdit ? updateCategoryAction : createCategoryAction;
@@ -52,17 +55,29 @@ export function CategoryForm({
     <form action={formAction} className="space-y-3">
       {isEdit ? <input type="hidden" name="id" value={defaultValues!.id} /> : null}
 
-      <div className="space-y-1">
-        <Label htmlFor="name">Nome</Label>
-        <Input
-          id="name"
-          name="name"
-          required
-          maxLength={60}
-          defaultValue={defaultValues?.name}
-          placeholder="Ex.: Mercado"
-        />
-      </div>
+      {locked ? (
+        <>
+          <input type="hidden" name="name" value={defaultValues?.name} />
+          <div className="space-y-1">
+            <Label>Nome</Label>
+            <p className="text-sm text-muted-foreground">
+              {defaultValues?.name} <span className="text-xs">(categoria de sistema, nome fixo)</span>
+            </p>
+          </div>
+        </>
+      ) : (
+        <div className="space-y-1">
+          <Label htmlFor="name">Nome</Label>
+          <Input
+            id="name"
+            name="name"
+            required
+            maxLength={60}
+            defaultValue={defaultValues?.name}
+            placeholder="Ex.: Mercado"
+          />
+        </div>
+      )}
 
       {isEdit ? null : (
         <div className="space-y-1">
@@ -80,24 +95,28 @@ export function CategoryForm({
         </div>
       )}
 
-      <div className="space-y-1">
-        <Label htmlFor="parentId">Categoria pai (opcional)</Label>
-        <select
-          id="parentId"
-          name="parentId"
-          defaultValue={defaultValues?.parentId ?? ''}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-        >
-          <option value="">Nenhuma (categoria de primeiro nível)</option>
-          {parentOptions
-            .filter((p) => p.id !== defaultValues?.id)
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-        </select>
-      </div>
+      {locked ? (
+        <input type="hidden" name="parentId" value={defaultValues?.parentId ?? ''} />
+      ) : (
+        <div className="space-y-1">
+          <Label htmlFor="parentId">Categoria pai (opcional)</Label>
+          <select
+            id="parentId"
+            name="parentId"
+            defaultValue={defaultValues?.parentId ?? ''}
+            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          >
+            <option value="">Nenhuma (categoria de primeiro nível)</option>
+            {parentOptions
+              .filter((p) => p.id !== defaultValues?.id)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
 
       <div className="space-y-1">
         <Label>Cor</Label>

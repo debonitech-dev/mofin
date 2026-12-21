@@ -110,16 +110,20 @@ function CategoryRow({
         <span className="truncate font-medium">{category.name}</span>
         {category.isSystem ? <Badge variant="outline">Sistema</Badge> : null}
       </div>
-      {category.isSystem ? null : (
-        <div className="flex shrink-0 items-center gap-2">
-          <EditCategoryDialog category={{ ...category, kind }} parentOptions={parentOptions} />
+      <div className="flex shrink-0 items-center gap-2">
+        <EditCategoryDialog
+          category={{ ...category, kind }}
+          parentOptions={parentOptions}
+          locked={category.isSystem}
+        />
+        {category.isSystem ? null : (
           <ArchiveButton
             id={category.id}
             label={`a categoria “${category.name}”`}
             action={archiveCategoryAction}
           />
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -55,6 +55,7 @@ export default async function LancamentoPage({ params }: { params: Promise<{ id:
           amount: (transaction.amountCents / 100).toFixed(2).replace('.', ','),
           description: transaction.description,
           occurredOn: transaction.occurredOn,
+          occurredAtTime: transaction.occurredAtTime,
           accountId: transaction.accountId,
           categoryId: transaction.categoryId,
           notes: transaction.notes,

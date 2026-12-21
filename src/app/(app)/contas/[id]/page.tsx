@@ -114,7 +114,8 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
                   <div className="min-w-0 space-y-0.5">
                     <p className="truncate font-medium">{t.description}</p>
                     <p className="text-xs text-muted-foreground">
-                      {dateFormatter.format(new Date(`${t.occurredOn}T00:00:00`))} ·{' '}
+                      {dateFormatter.format(new Date(`${t.occurredOn}T00:00:00`))}
+                      {t.occurredAtTime ? ` ${t.occurredAtTime}` : ''} ·{' '}
                       {t.categoryName ?? 'A revisar'} · {t.authorName}
                     </p>
                   </div>

@@ -1,0 +1,2 @@
+ALTER TABLE "transactions" ADD COLUMN "occurred_at_time" text;--> statement-breakpoint
+ALTER TABLE "transactions" ADD CONSTRAINT "transactions_occurred_at_time_format" CHECK ("transactions"."occurred_at_time" IS NULL OR "transactions"."occurred_at_time" ~ '^([01]\d|2[0-3]):[0-5]\d$');

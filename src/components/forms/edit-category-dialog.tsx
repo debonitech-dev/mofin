@@ -21,28 +21,38 @@ import {
 export function EditCategoryDialog({
   category,
   parentOptions,
+  locked,
 }: {
   category: CategoryFormValues;
   parentOptions: CategoryParentOption[];
+  /** Categoria de sistema: só a cor pode ser alterada. */
+  locked?: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
-        render={<Button size="icon-sm" variant="outline" aria-label="Editar categoria" />}
+        render={
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label={locked ? 'Editar cor da categoria' : 'Editar categoria'}
+          />
+        }
       >
         <Pencil aria-hidden="true" />
       </DialogTrigger>
-      <DialogPopup aria-label="Editar categoria">
+      <DialogPopup aria-label={locked ? 'Editar cor da categoria' : 'Editar categoria'}>
         <DialogHeader>
-          <DialogTitle>Editar categoria</DialogTitle>
+          <DialogTitle>{locked ? 'Cor da categoria' : 'Editar categoria'}</DialogTitle>
           <DialogCloseIcon />
         </DialogHeader>
         <CategoryForm
           defaultValues={category}
           parentOptions={parentOptions}
           onSuccess={() => setOpen(false)}
+          locked={locked}
         />
       </DialogPopup>
     </Dialog>

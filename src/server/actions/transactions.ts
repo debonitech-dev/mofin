@@ -37,6 +37,11 @@ const optionalUuid = z
   .union([z.uuid(), z.literal('')])
   .optional()
   .transform((v) => (v ? v : undefined));
+const ISO_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const optionalTime = z
+  .union([z.string().regex(ISO_TIME, 'Horário inválido.'), z.literal('')])
+  .optional()
+  .transform((v) => (v ? v : undefined));
 
 function parseAmount(raw: FormDataEntryValue | null): number {
   const value = parseBRL(String(raw ?? ''));
@@ -53,6 +58,7 @@ const entrySchema = z.object({
     .min(1, 'Informe uma descrição.')
     .max(200, 'Descrição muito longa.'),
   occurredOn: isoDate,
+  occurredAtTime: optionalTime,
   accountId: optionalUuid,
   categoryId: optionalUuid,
   notes: z.string().trim().max(500).optional(),
@@ -69,6 +75,7 @@ function entryFromForm(formData: FormData) {
     amount: formData.get('amount'),
     description: formData.get('description'),
     occurredOn: formData.get('occurredOn'),
+    occurredAtTime: formData.get('occurredAtTime') ?? '',
     accountId: formData.get('accountId') ?? '',
     categoryId: formData.get('categoryId') ?? '',
     notes: formData.get('notes') || undefined,
@@ -94,6 +101,7 @@ export async function createTransactionAction(
       type: parsed.data.type,
       amountCents,
       occurredOn: parsed.data.occurredOn,
+      occurredAtTime: parsed.data.occurredAtTime ?? null,
       description: parsed.data.description,
       accountId: parsed.data.accountId,
       categoryId: parsed.data.categoryId ?? null,
@@ -171,6 +179,7 @@ export async function updateTransactionAction(
       categoryId: parsed.data.categoryId ?? null,
       amountCents,
       occurredOn: parsed.data.occurredOn,
+      occurredAtTime: parsed.data.occurredAtTime ?? null,
       description: parsed.data.description,
       notes: parsed.data.notes ?? null,
     });

@@ -184,7 +184,8 @@ export default async function LancamentosPage({
                 <div className="min-w-0 space-y-0.5">
                   <p className="truncate font-medium">{t.description}</p>
                   <p className="text-xs text-muted-foreground">
-                    {t.occurredOn.split('-').reverse().join('/')} · {t.accountName} ·{' '}
+                    {t.occurredOn.split('-').reverse().join('/')}
+                    {t.occurredAtTime ? ` ${t.occurredAtTime}` : ''} · {t.accountName} ·{' '}
                     {t.categoryName ?? 'A revisar'} · {t.authorName}
                   </p>
                 </div>

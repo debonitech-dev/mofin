@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatBRL } from '@/lib/money';
+import { createRecurringRuleAction, type RecurringFormState } from '@/server/actions/recurring';
 import {
   createTransactionAction,
   createTransferAction,
@@ -35,6 +36,7 @@ export type TransactionFormValues = {
   amount?: string;
   description?: string;
   occurredOn?: string;
+  occurredAtTime?: string | null;
   accountId?: string;
   categoryId?: string | null;
   notes?: string | null;
@@ -42,6 +44,7 @@ export type TransactionFormValues = {
 
 const initialEntryState: TransactionFormState = { status: 'idle' };
 const initialTransferState: TransferFormState = { status: 'idle' };
+const initialRecurringState: RecurringFormState = { status: 'idle' };
 
 function todayIso(): string {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -101,6 +104,15 @@ function EntryForm({
   const [merging, startMerge] = useTransition();
   const [resolvedId, setResolvedId] = useState<string | null>(null);
 
+  // "Repetir" embute a criação de uma regra recorrente direto no lançamento
+  // (em vez de precisar ir a /recorrentes). Só faz sentido ao criar.
+  const [repeat, setRepeat] = useState(false);
+  const [frequency, setFrequency] = useState<'weekly' | 'monthly' | 'yearly'>('monthly');
+  const [recurState, recurFormAction, recurPending] = useActionState(
+    createRecurringRuleAction,
+    initialRecurringState,
+  );
+
   const duplicate =
     state.status === 'ok' && state.id !== resolvedId ? state.possibleDuplicate : undefined;
 
@@ -113,6 +125,14 @@ function EntryForm({
       router.refresh();
     }
   }, [state, isEdit, router]);
+
+  useEffect(() => {
+    if (recurState.status === 'ok') {
+      toast.success('Lançamento recorrente criado.');
+      router.push('/lancamentos');
+      router.refresh();
+    }
+  }, [recurState, router]);
 
   function finish(message: string) {
     if (state.status === 'ok') setResolvedId(state.id);
@@ -139,7 +159,7 @@ function EntryForm({
   const visibleCategories = categories.filter((c) => c.kind === type);
 
   return (
-    <form action={formAction} className="space-y-3">
+    <form action={repeat ? recurFormAction : formAction} className="space-y-3">
       {isEdit ? <input type="hidden" name="id" value={defaultValues!.id} /> : null}
 
       <div className="grid grid-cols-2 gap-2">
@@ -201,15 +221,28 @@ function EntryForm({
         />
       </div>
 
-      <div className="space-y-1">
-        <Label htmlFor="occurredOn">Data</Label>
-        <Input
-          id="occurredOn"
-          name="occurredOn"
-          type="date"
-          required
-          defaultValue={defaultValues?.occurredOn ?? todayIso()}
-        />
+      <div className="grid grid-cols-2 gap-2">
+        <div className="space-y-1">
+          <Label htmlFor="occurredOn">{repeat ? 'Primeira ocorrência' : 'Data'}</Label>
+          <Input
+            id="occurredOn"
+            name={repeat ? 'startDate' : 'occurredOn'}
+            type="date"
+            required
+            defaultValue={defaultValues?.occurredOn ?? todayIso()}
+          />
+        </div>
+        {repeat ? null : (
+          <div className="space-y-1">
+            <Label htmlFor="occurredAtTime">Hora (opcional)</Label>
+            <Input
+              id="occurredAtTime"
+              name="occurredAtTime"
+              type="time"
+              defaultValue={defaultValues?.occurredAtTime ?? ''}
+            />
+          </div>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -246,6 +279,65 @@ function EntryForm({
         </select>
       </div>
 
+      {isEdit ? null : (
+        <div className="space-y-2 rounded-lg border border-border p-2.5">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={repeat}
+              onChange={(e) => setRepeat(e.target.checked)}
+              className="size-4 rounded border-input accent-primary"
+            />
+            Repetir este lançamento (recorrente)
+          </label>
+
+          {repeat ? (
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="frequency">Frequência</Label>
+                  <select
+                    id="frequency"
+                    name="frequency"
+                    required
+                    value={frequency}
+                    onChange={(e) => setFrequency(e.target.value as typeof frequency)}
+                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                  >
+                    <option value="weekly">Semanal</option>
+                    <option value="monthly">Mensal</option>
+                    <option value="yearly">Anual</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="interval">A cada</Label>
+                  <Input id="interval" name="interval" type="number" min={1} max={365} defaultValue={1} />
+                </div>
+              </div>
+
+              {frequency === 'monthly' ? (
+                <div className="space-y-1">
+                  <Label htmlFor="dayOfMonth">Dia do mês (opcional)</Label>
+                  <Input
+                    id="dayOfMonth"
+                    name="dayOfMonth"
+                    type="number"
+                    min={1}
+                    max={31}
+                    placeholder="Ex.: 5"
+                  />
+                </div>
+              ) : null}
+
+              <div className="space-y-1">
+                <Label htmlFor="endDate">Data final (opcional)</Label>
+                <Input id="endDate" name="endDate" type="date" />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+
       <div className="space-y-1">
         <Label htmlFor="notes">Notas (opcional)</Label>
         <Textarea
@@ -256,14 +348,31 @@ function EntryForm({
         />
       </div>
 
-      {state.status === 'error' ? (
+      {!repeat && state.status === 'error' ? (
         <p role="alert" className="text-sm text-destructive">
           {state.message}
         </p>
       ) : null}
+      {repeat && recurState.status === 'error' ? (
+        <p role="alert" className="text-sm text-destructive">
+          {recurState.message}
+        </p>
+      ) : null}
 
-      <Button type="submit" disabled={pending || Boolean(duplicate)} className="w-full">
-        {pending ? 'Salvando…' : isEdit ? 'Salvar alterações' : 'Lançar'}
+      <Button
+        type="submit"
+        disabled={(repeat ? recurPending : pending) || Boolean(duplicate)}
+        className="w-full"
+      >
+        {repeat
+          ? recurPending
+            ? 'Salvando…'
+            : 'Criar lançamento recorrente'
+          : pending
+            ? 'Salvando…'
+            : isEdit
+              ? 'Salvar alterações'
+              : 'Lançar'}
       </Button>
 
       <Dialog

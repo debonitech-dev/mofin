@@ -44,6 +44,8 @@ export interface TransactionView {
   type: Transaction['type'];
   amountCents: number;
   occurredOn: string;
+  /** `HH:MM` opcional. */
+  occurredAtTime: string | null;
   description: string;
   notes: string | null;
   source: Transaction['source'];
@@ -81,6 +83,7 @@ const viewColumns = {
   type: transactions.type,
   amountCents: transactions.amountCents,
   occurredOn: transactions.occurredOn,
+  occurredAtTime: transactions.occurredAtTime,
   description: transactions.description,
   notes: transactions.notes,
   source: transactions.source,
@@ -102,6 +105,7 @@ interface TransactionViewRow {
   type: Transaction['type'];
   amountCents: number;
   occurredOn: string;
+  occurredAtTime: string | null;
   description: string;
   notes: string | null;
   source: Transaction['source'];
@@ -123,6 +127,7 @@ function toView(r: TransactionViewRow): TransactionView {
     type: r.type,
     amountCents: r.amountCents,
     occurredOn: r.occurredOn,
+    occurredAtTime: r.occurredAtTime,
     description: r.description,
     notes: r.notes,
     source: r.source,
@@ -290,6 +295,7 @@ export async function createTransaction(
       type: input.type,
       amountCents: input.amountCents,
       occurredOn: input.occurredOn,
+      occurredAtTime: input.occurredAtTime ?? null,
       description: input.description,
       notes: input.notes ?? null,
       source: input.source,
@@ -378,6 +384,8 @@ export interface TransactionPatch {
   categoryId?: string | null;
   amountCents?: number;
   occurredOn?: string;
+  /** `HH:MM` opcional; `null` limpa o horário. */
+  occurredAtTime?: string | null;
   description?: string;
   notes?: string | null;
 }
@@ -420,6 +428,7 @@ export async function updateTransaction(
   if (patch.categoryId !== undefined) values.categoryId = patch.categoryId;
   if (patch.amountCents !== undefined) values.amountCents = patch.amountCents;
   if (patch.occurredOn !== undefined) values.occurredOn = patch.occurredOn;
+  if (patch.occurredAtTime !== undefined) values.occurredAtTime = patch.occurredAtTime;
   if (patch.description !== undefined) values.description = patch.description;
   if (patch.notes !== undefined) values.notes = patch.notes;
 

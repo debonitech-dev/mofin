@@ -42,6 +42,8 @@ export const transactions = pgTable(
     type: transactionType('type').notNull(),
     amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
     occurredOn: date('occurred_on', { mode: 'string' }).notNull(),
+    /** Horário opcional do lançamento, `HH:MM` (24h). NULL ⇒ sem horário informado. */
+    occurredAtTime: text('occurred_at_time'),
     description: text('description').notNull(),
     notes: text('notes'),
     source: transactionSource('source').notNull(),
@@ -68,6 +70,10 @@ export const transactions = pgTable(
   },
   (t) => [
     check('transactions_amount_positive', sql`${t.amountCents} > 0`),
+    check(
+      'transactions_occurred_at_time_format',
+      sql`${t.occurredAtTime} IS NULL OR ${t.occurredAtTime} ~ '^([01]\\d|2[0-3]):[0-5]\\d$'`,
+    ),
 
     // FKs compostas: um lançamento nunca referencia algo de outra carteira.
     foreignKey({

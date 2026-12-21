@@ -4,6 +4,7 @@ import { BudgetAlertBanner } from '@/components/budget-alert-banner';
 import { BudgetProgressList } from '@/components/dashboard/budget-progress-list';
 import { CategoryDonutChart } from '@/components/dashboard/category-donut-chart';
 import { IncomeExpenseBarChart } from '@/components/dashboard/income-expense-bar-chart';
+import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatBRL } from '@/lib/money';
 import { getBillTotals } from '@/server/dal/bills';
@@ -29,22 +30,6 @@ const SOURCE_LABELS: Record<string, string> = {
 
 function currentMonth(): string {
   return new Date().toISOString().slice(0, 7);
-}
-
-function shiftMonth(month: string, delta: number): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1 + delta, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatMonthLabel(month: string): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1, 1));
-  return new Intl.DateTimeFormat('pt-BR', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
 }
 
 export const instant = false;
@@ -78,24 +63,12 @@ export default async function DashboardPage({
 
       <BudgetAlertBanner />
 
-      <div
-        data-testid="dashboard-month-selector"
-        className="flex items-center justify-between gap-2 text-sm"
-      >
-        <Link
-          href={`/dashboard?mes=${shiftMonth(month, -1)}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          ← Mês anterior
-        </Link>
-        <span className="font-medium capitalize">{formatMonthLabel(month)}</span>
-        <Link
-          href={`/dashboard?mes=${shiftMonth(month, 1)}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          Próximo mês →
-        </Link>
-      </div>
+      <MonthSelector
+        testId="dashboard-month-selector"
+        month={month}
+        label={formatMonthLabel(month)}
+        basePath="/dashboard"
+      />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Card data-testid="dashboard-total-balance-card" size="sm" className="col-span-2 sm:col-span-1">
@@ -185,7 +158,8 @@ export default async function DashboardPage({
                     <div className="min-w-0 space-y-0.5">
                       <p className="truncate font-medium">{t.description}</p>
                       <p className="text-xs text-muted-foreground">
-                        {t.occurredOn.split('-').reverse().join('/')} · {t.accountName} ·{' '}
+                        {t.occurredOn.split('-').reverse().join('/')}
+                        {t.occurredAtTime ? ` ${t.occurredAtTime}` : ''} · {t.accountName} ·{' '}
                         {t.categoryName ?? 'A revisar'} · {t.authorName} ·{' '}
                         {SOURCE_LABELS[t.source] ?? t.source}
                       </p>
