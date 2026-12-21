@@ -92,6 +92,17 @@
   --sidebar-accent-foreground: oklch(0.93 0.02 303);
   --sidebar-border: oklch(1 0 0 / 12%);
   --sidebar-ring: oklch(0.62 0.19 303 / 50%);
+  --ease-out-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --selection-bg: oklch(0.62 0.19 303 / 35%);
+  --selection-fg: oklch(0.98 0.012 303);
+  --scrollbar-thumb: oklch(0.89 0.012 262 / 22%);
+  --shadow-elevated:
+    0 1px 2px oklch(0.05 0.03 262 / 35%),
+    0 8px 20px -6px oklch(0.05 0.03 262 / 45%),
+    0 0 0 1px oklch(1 0 0 / 6%);
+  --app-ambient:
+    radial-gradient(ellipse 60% 40% at 15% 0%, oklch(0.62 0.19 303 / 14%), transparent 60%),
+    radial-gradient(ellipse 50% 35% at 100% 100%, oklch(0.62 0.19 303 / 8%), transparent 65%);
 }
 
 .dark {
@@ -126,6 +137,17 @@
   --sidebar-accent-foreground: oklch(0.91 0.02 303);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.68 0.19 303 / 50%);
+  --ease-out-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --selection-bg: oklch(0.68 0.19 303 / 35%);
+  --selection-fg: oklch(0.1 0.01 303);
+  --scrollbar-thumb: oklch(0.91 0.01 262 / 18%);
+  --shadow-elevated:
+    0 1px 2px oklch(0.02 0.02 262 / 50%),
+    0 10px 24px -8px oklch(0.02 0.02 262 / 60%),
+    0 0 0 1px oklch(1 0 0 / 5%);
+  --app-ambient:
+    radial-gradient(ellipse 60% 40% at 15% 0%, oklch(0.68 0.19 303 / 12%), transparent 60%),
+    radial-gradient(ellipse 50% 35% at 100% 100%, oklch(0.68 0.19 303 / 7%), transparent 65%);
 }
 
 @layer base {
@@ -134,9 +156,74 @@
   }
   body {
     @apply bg-background text-foreground;
+    background-image: var(--app-ambient);
+    background-attachment: fixed;
   }
   html {
     @apply font-sans;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"],
+  [data-slot="tabs-trigger"] {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Único vocabulário de movimento do app: easing consistente em todo controle
+     interativo que já declara transition-*, em vez de curvas ad hoc por tela. */
+  button,
+  a,
+  [data-slot="button"],
+  [data-slot="card"],
+  input,
+  select,
+  textarea {
+    transition-timing-function: var(--ease-out-smooth);
+  }
+
+  /* Superfícies do navegador assumem a paleta — seleção, caret, scrollbar e
+     o numeral tabular já vêm no .font-money. */
+  ::selection {
+    background: var(--selection-bg);
+    color: var(--selection-fg);
+  }
+
+  * {
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+    scrollbar-width: thin;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  input,
+  textarea {
+    caret-color: var(--primary);
   }
 }
 
@@ -150,5 +237,11 @@
 
   .safe-bottom {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  /* Profundidade com deslocamento + blur reais (nunca halo de offset zero),
+     tingida de navy para integrar ao fundo em vez de um cinza genérico. */
+  .shadow-elevated {
+    box-shadow: var(--shadow-elevated);
   }
 }
