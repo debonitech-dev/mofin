@@ -41,6 +41,7 @@ export default async function MetasPage() {
                 kind: g.kind,
                 targetAmountCents: g.targetAmountCents,
                 targetDate: g.targetDate,
+                monthlyAmountCents: g.monthlyAmountCents,
                 categoryName: g.categoryName,
                 currentAmountCents: g.currentAmountCents,
                 progressPct: g.progressPct,

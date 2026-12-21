@@ -1,5 +1,5 @@
 import 'server-only';
-import { differenceInCalendarMonths, format, parseISO } from 'date-fns';
+import { addMonths, differenceInCalendarMonths, format, parseISO } from 'date-fns';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { todayInTz } from '@/lib/dates';
@@ -35,8 +35,14 @@ export interface NewGoalInput {
   name: string;
   kind: GoalKind;
   targetAmountCents: number;
-  /** `YYYY-MM-DD`, opcional. Sem ela, a meta não gera conta a pagar — só acompanha os lançamentos da categoria. */
+  /**
+   * Modo "por prazo": `YYYY-MM-DD`, o sistema calcula o aporte mensal.
+   * Mutuamente exclusivo com `monthlyAmountCents`. Nenhum dos dois ⇒ sem
+   * conta a pagar — só acompanha os lançamentos da categoria.
+   */
   targetDate?: string | null;
+  /** Modo "por valor": aporte mensal fixo, o sistema projeta a data de atingimento. */
+  monthlyAmountCents?: number | null;
 }
 
 export interface GoalPatch {
@@ -44,6 +50,7 @@ export interface GoalPatch {
   kind?: GoalKind;
   targetAmountCents?: number;
   targetDate?: string | null;
+  monthlyAmountCents?: number | null;
 }
 
 function validateName(name: string): string {
@@ -60,6 +67,12 @@ function monthsUntil(targetDate: string): number {
 /** Aporte mensal necessário para zerar `remainingCents` até `targetDate` (mínimo 1 centavo). */
 function monthlyContribution(remainingCents: number, targetDate: string): number {
   return Math.max(1, Math.ceil(remainingCents / monthsUntil(targetDate)));
+}
+
+/** Projeção de quando `remainingCents` zera no ritmo de `monthlyCents` (mínimo 1 mês). */
+function projectedTargetDate(remainingCents: number, monthlyCents: number): string {
+  const months = Math.max(1, Math.ceil(remainingCents / monthlyCents));
+  return format(addMonths(todayInTz(), months), 'yyyy-MM-dd');
 }
 
 function firstDueDate(): string {
@@ -233,13 +246,32 @@ export async function createGoal(ctx: WalletContext, input: NewGoalInput): Promi
   if (!Number.isSafeInteger(input.targetAmountCents) || input.targetAmountCents <= 0) {
     throw new Error('O valor-alvo precisa ser maior que zero.');
   }
+  if (input.targetDate && input.monthlyAmountCents) {
+    throw new Error('Escolha prazo OU aporte mensal fixo, não os dois.');
+  }
+  if (input.monthlyAmountCents !== undefined && input.monthlyAmountCents !== null) {
+    if (!Number.isSafeInteger(input.monthlyAmountCents) || input.monthlyAmountCents <= 0) {
+      throw new Error('O aporte mensal precisa ser maior que zero.');
+    }
+  }
 
   return ctx.db.transaction(async (tx) => {
     const txCtx: WalletContext = { ...ctx, db: tx };
     const categoryId = await createGoalCategory(txCtx, name);
 
     let billRecurrenceId: string | null = null;
-    if (input.targetDate) {
+    let targetDate = input.targetDate ?? null;
+    if (input.monthlyAmountCents) {
+      targetDate = projectedTargetDate(input.targetAmountCents, input.monthlyAmountCents);
+      const created = await createRecurringBill(txCtx, {
+        description: `Aporte meta: ${name}`,
+        amountCents: input.monthlyAmountCents,
+        dueDate: firstDueDate(),
+        categoryId,
+        recurrence: { frequency: 'monthly' },
+      });
+      billRecurrenceId = created.recurrenceId;
+    } else if (input.targetDate) {
       const created = await createRecurringBill(txCtx, {
         description: `Aporte meta: ${name}`,
         amountCents: monthlyContribution(input.targetAmountCents, input.targetDate),
@@ -257,7 +289,8 @@ export async function createGoal(ctx: WalletContext, input: NewGoalInput): Promi
         name,
         kind: input.kind,
         targetAmountCents: input.targetAmountCents,
-        targetDate: input.targetDate ?? null,
+        targetDate,
+        monthlyAmountCents: input.monthlyAmountCents ?? null,
         categoryId,
         billRecurrenceId,
       })
@@ -289,35 +322,63 @@ export async function updateGoal(ctx: WalletContext, goalId: string, patch: Goal
     }
     if (patch.targetDate !== undefined) values.targetDate = patch.targetDate;
 
-    const targetChanged = patch.targetAmountCents !== undefined || patch.targetDate !== undefined;
+    const targetChanged =
+      patch.targetAmountCents !== undefined ||
+      patch.targetDate !== undefined ||
+      patch.monthlyAmountCents !== undefined;
     if (targetChanged) {
       const newTarget = values.targetAmountCents ?? current.targetAmountCents;
-      const newTargetDate = patch.targetDate !== undefined ? patch.targetDate : current.targetDate;
+      const newTargetDateInput = patch.targetDate !== undefined ? patch.targetDate : current.targetDate;
+      const newMonthlyInput =
+        patch.monthlyAmountCents !== undefined ? patch.monthlyAmountCents : current.monthlyAmountCents;
       const sums = await sumProgressByCategory(txCtx, [current.categoryId]);
       const currentAmount = sums.get(current.categoryId) ?? 0;
+      const remaining = newTarget - currentAmount;
 
-      if (newTargetDate) {
-        const monthly = monthlyContribution(newTarget - currentAmount, newTargetDate);
+      const upsertBill = async (amountCents: number): Promise<void> => {
         if (current.billRecurrenceId) {
           const [pendingBill] = await tx
             .select({ id: bills.id })
             .from(bills)
-            .where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, current.billRecurrenceId), eq(bills.status, 'pending')))
+            .where(
+              and(
+                eq(bills.walletId, ctx.walletId),
+                eq(bills.recurrenceId, current.billRecurrenceId!),
+                eq(bills.status, 'pending'),
+              ),
+            )
             .limit(1);
-          if (pendingBill) await updateBill(txCtx, pendingBill.id, { amountCents: monthly });
+          if (pendingBill) await updateBill(txCtx, pendingBill.id, { amountCents });
         } else {
           const created = await createRecurringBill(txCtx, {
             description: `Aporte meta: ${values.name ?? current.name}`,
-            amountCents: monthly,
+            amountCents,
             dueDate: firstDueDate(),
             categoryId: current.categoryId,
             recurrence: { frequency: 'monthly' },
           });
           values.billRecurrenceId = created.recurrenceId;
         }
-      } else if (current.billRecurrenceId) {
-        await cancelBillSeries(txCtx, current.billRecurrenceId);
-        values.billRecurrenceId = null;
+      };
+
+      if (newMonthlyInput) {
+        if (!Number.isSafeInteger(newMonthlyInput) || newMonthlyInput <= 0) {
+          throw new Error('O aporte mensal precisa ser maior que zero.');
+        }
+        values.monthlyAmountCents = newMonthlyInput;
+        values.targetDate = projectedTargetDate(remaining, newMonthlyInput);
+        await upsertBill(newMonthlyInput);
+      } else if (newTargetDateInput) {
+        values.monthlyAmountCents = null;
+        values.targetDate = newTargetDateInput;
+        await upsertBill(monthlyContribution(remaining, newTargetDateInput));
+      } else {
+        values.monthlyAmountCents = null;
+        values.targetDate = null;
+        if (current.billRecurrenceId) {
+          await cancelBillSeries(txCtx, current.billRecurrenceId);
+          values.billRecurrenceId = null;
+        }
       }
     }
 

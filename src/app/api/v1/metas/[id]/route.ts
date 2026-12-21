@@ -32,12 +32,22 @@ export const PATCH = apiRoute<{ id: string }>('v1.metas.update', 'goals:write', 
     targetAmountCents = resolved;
   }
 
+  let monthlyAmountCents: number | undefined;
+  if (body.monthly_amount !== undefined || body.monthly_amount_cents !== undefined) {
+    const resolved = resolveAmountCentsValue(body.monthly_amount, body.monthly_amount_cents);
+    if (resolved === null) return apiError(400, 'invalid_amount', 'monthly_amount inválido.');
+    monthlyAmountCents = resolved;
+  }
+
   try {
     await updateGoal(auth.ctx, idParsed.data.id, {
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.kind !== undefined ? { kind: body.kind } : {}),
       ...(targetAmountCents !== undefined ? { targetAmountCents } : {}),
-      ...(body.target_date !== undefined ? { targetDate: body.target_date } : {}),
+      // target_date e monthly_amount(_cents) são mutuamente exclusivos (zod refine);
+      // escolher um explicitamente limpa o outro no plano da meta.
+      ...(body.target_date !== undefined ? { targetDate: body.target_date, monthlyAmountCents: null } : {}),
+      ...(monthlyAmountCents !== undefined ? { monthlyAmountCents, targetDate: null } : {}),
     });
     const goal = await getGoal(auth.ctx, idParsed.data.id);
     return apiSuccess({ goal: serializeGoal(goal!) });

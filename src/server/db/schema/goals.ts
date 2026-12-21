@@ -28,8 +28,20 @@ export const goals = pgTable(
     name: text('name').notNull(),
     kind: goalKind('kind').notNull().default('saving'),
     targetAmountCents: integer('target_amount_cents').notNull(),
-    /** `YYYY-MM-DD`, opcional — sem prazo não gera conta a pagar recorrente. */
+    /**
+     * `YYYY-MM-DD`, opcional — sem prazo/aporte fixo não gera conta a pagar
+     * recorrente. Quando `monthlyAmountCents` está definido, esta data é
+     * CALCULADA (projeção de quando a meta é atingida no ritmo do aporte
+     * fixo) em vez de digitada pelo usuário.
+     */
     targetDate: date('target_date', { mode: 'string' }),
+    /**
+     * Aporte mensal FIXO escolhido pelo usuário (modo "por valor"), em vez de
+     * prazo. Quando definido, `targetDate` é só a projeção; mudar o aporte ou
+     * o progresso recalcula a projeção, nunca o aporte. Mutuamente exclusivo
+     * com o modo "por prazo" (onde o aporte é o calculado).
+     */
+    monthlyAmountCents: integer('monthly_amount_cents'),
     /** Categoria dedicada (despesa, sistema) onde os aportes são lançados. */
     categoryId: uuid('category_id').notNull(),
     /** Série de "conta a pagar" mensal do aporte (null = sem prazo ou cancelada). */

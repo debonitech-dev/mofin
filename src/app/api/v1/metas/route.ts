@@ -22,12 +22,19 @@ export const POST = apiRoute('v1.metas.create', 'goals:write', async (request, a
   const targetAmountCents = resolveAmountCentsValue(body.target, body.target_cents);
   if (targetAmountCents === null) return apiError(400, 'invalid_amount', 'target inválido.');
 
+  let monthlyAmountCents: number | null = null;
+  if (body.monthly_amount !== undefined || body.monthly_amount_cents !== undefined) {
+    monthlyAmountCents = resolveAmountCentsValue(body.monthly_amount, body.monthly_amount_cents);
+    if (monthlyAmountCents === null) return apiError(400, 'invalid_amount', 'monthly_amount inválido.');
+  }
+
   try {
     const created = await createGoal(auth.ctx, {
       name: body.name,
       kind: body.kind,
       targetAmountCents,
       targetDate: body.target_date ?? null,
+      monthlyAmountCents,
     });
     const goal = await getGoal(auth.ctx, created.id);
     return apiSuccess({ goal: serializeGoal(goal!) }, 201);

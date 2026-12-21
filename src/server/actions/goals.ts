@@ -16,14 +16,21 @@ const writeLimiter = createRateLimiter({ name: 'action-goals', limit: 60, window
 
 const GOAL_KINDS = ['saving', 'travel', 'debt', 'other'] as const satisfies readonly GoalKind[];
 
-const createSchema = z.object({
-  name: z.string().trim().min(1, 'Dê um nome à meta.').max(60, 'Nome muito longo.'),
-  kind: z.enum(GOAL_KINDS),
-  target: z.string().trim().min(1, 'Informe o valor-alvo.'),
+const planFields = {
+  /** "date" (prazo → sistema calcula o aporte) ou "amount" (aporte fixo → sistema projeta o prazo). Vazio = sem plano. */
+  planMode: z.enum(['date', 'amount', '']).optional(),
   targetDate: z
     .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')])
     .optional()
     .transform((v) => (v ? v : null)),
+  monthlyAmount: z.string().trim().optional(),
+};
+
+const createSchema = z.object({
+  name: z.string().trim().min(1, 'Dê um nome à meta.').max(60, 'Nome muito longo.'),
+  kind: z.enum(GOAL_KINDS),
+  target: z.string().trim().min(1, 'Informe o valor-alvo.'),
+  ...planFields,
 });
 
 const updateSchema = z.object({
@@ -31,13 +38,30 @@ const updateSchema = z.object({
   name: z.string().trim().min(1, 'Dê um nome à meta.').max(60, 'Nome muito longo.'),
   kind: z.enum(GOAL_KINDS),
   target: z.string().trim().min(1, 'Informe o valor-alvo.'),
-  targetDate: z
-    .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')])
-    .optional()
-    .transform((v) => (v ? v : null)),
+  ...planFields,
 });
 
 export type GoalFormState = { status: 'idle' } | { status: 'error'; message: string } | { status: 'ok' };
+
+/** `planMode` decide qual dos dois (prazo vs. aporte fixo) vale; o outro é sempre `null`. */
+function resolvePlan(data: {
+  planMode?: 'date' | 'amount' | '';
+  targetDate: string | null;
+  monthlyAmount?: string;
+}): { targetDate: string | null; monthlyAmountCents: number | null } | { error: string } {
+  if (data.planMode === 'amount') {
+    const raw = (data.monthlyAmount ?? '').trim();
+    if (!raw) return { error: 'Informe o aporte mensal.' };
+    const monthlyAmountCents = parseBRL(raw);
+    if (monthlyAmountCents <= 0) return { error: 'O aporte mensal precisa ser maior que zero.' };
+    return { targetDate: null, monthlyAmountCents };
+  }
+  if (data.planMode === 'date') {
+    if (!data.targetDate) return { error: 'Informe o prazo.' };
+    return { targetDate: data.targetDate, monthlyAmountCents: null };
+  }
+  return { targetDate: null, monthlyAmountCents: null };
+}
 
 export async function createGoalAction(_prev: GoalFormState, formData: FormData): Promise<GoalFormState> {
   const ctx = await requireWalletContext();
@@ -45,9 +69,14 @@ export async function createGoalAction(_prev: GoalFormState, formData: FormData)
     name: formData.get('name'),
     kind: formData.get('kind'),
     target: formData.get('target'),
+    planMode: formData.get('planMode') ?? '',
     targetDate: formData.get('targetDate') ?? '',
+    monthlyAmount: formData.get('monthlyAmount') ?? '',
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
+
+  const plan = resolvePlan(parsed.data);
+  if ('error' in plan) return { status: 'error', message: plan.error };
 
   const limited = await writeLimiter.limit(`user:${ctx.userId}`);
   if (!limited.success) return { status: 'error', message: 'Muitas tentativas. Tente novamente mais tarde.' };
@@ -59,7 +88,8 @@ export async function createGoalAction(_prev: GoalFormState, formData: FormData)
       name: parsed.data.name,
       kind: parsed.data.kind,
       targetAmountCents,
-      targetDate: parsed.data.targetDate,
+      targetDate: plan.targetDate,
+      monthlyAmountCents: plan.monthlyAmountCents,
     });
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : 'Não foi possível criar a meta.' };
@@ -76,9 +106,14 @@ export async function updateGoalAction(_prev: GoalFormState, formData: FormData)
     name: formData.get('name'),
     kind: formData.get('kind'),
     target: formData.get('target'),
+    planMode: formData.get('planMode') ?? '',
     targetDate: formData.get('targetDate') ?? '',
+    monthlyAmount: formData.get('monthlyAmount') ?? '',
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
+
+  const plan = resolvePlan(parsed.data);
+  if ('error' in plan) return { status: 'error', message: plan.error };
 
   const limited = await writeLimiter.limit(`user:${ctx.userId}`);
   if (!limited.success) return { status: 'error', message: 'Muitas tentativas. Tente novamente mais tarde.' };
@@ -90,7 +125,8 @@ export async function updateGoalAction(_prev: GoalFormState, formData: FormData)
       name: parsed.data.name,
       kind: parsed.data.kind,
       targetAmountCents,
-      targetDate: parsed.data.targetDate,
+      targetDate: plan.targetDate,
+      monthlyAmountCents: plan.monthlyAmountCents,
     });
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : 'Não foi possível editar a meta.' };

@@ -57,6 +57,13 @@
       "when": 1797887942460,
       "tag": "0007_backfill_category_colors",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797889169280,
+      "tag": "0008_goals_monthly_amount",
+      "breakpoints": true
     }
   ]
 }

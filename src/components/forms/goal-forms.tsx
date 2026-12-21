@@ -34,6 +34,87 @@ function FormMessage({ state }: { state: GoalFormState }) {
   return null;
 }
 
+const PLAN_MODE_OPTIONS = [
+  { value: "none", label: "Sem prazo" },
+  { value: "date", label: "Por data (calculamos o aporte mensal)" },
+  { value: "amount", label: "Por valor mensal (calculamos a data)" },
+] as const;
+
+function PlanFields({
+  idPrefix,
+  defaultMode,
+  defaultTargetDate,
+  defaultMonthlyAmount,
+}: {
+  idPrefix: string;
+  defaultMode: "none" | "date" | "amount";
+  defaultTargetDate?: string;
+  defaultMonthlyAmount?: string;
+}) {
+  const [mode, setMode] = useState<"none" | "date" | "amount">(defaultMode);
+
+  return (
+    <div className="space-y-2">
+      <label htmlFor={`${idPrefix}-plan-mode`} className="block text-sm font-medium">
+        Plano da meta
+      </label>
+      <select
+        id={`${idPrefix}-plan-mode`}
+        name="planMode"
+        value={mode === "none" ? "" : mode}
+        onChange={(e) => setMode((e.target.value || "none") as "none" | "date" | "amount")}
+        className={inputClass}
+      >
+        {PLAN_MODE_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value === "none" ? "" : o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+
+      {mode === "date" ? (
+        <div>
+          <label htmlFor={`${idPrefix}-target-date`} className="block text-xs text-muted-foreground">
+            Prazo
+          </label>
+          <input
+            id={`${idPrefix}-target-date`}
+            name="targetDate"
+            type="date"
+            required
+            defaultValue={defaultTargetDate}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">
+            Criamos uma conta a pagar mensal em “Contas a pagar” lembrando o valor do aporte — pagá-la já lança o
+            valor na categoria da meta.
+          </p>
+        </div>
+      ) : null}
+
+      {mode === "amount" ? (
+        <div>
+          <label htmlFor={`${idPrefix}-monthly-amount`} className="block text-xs text-muted-foreground">
+            Aporte mensal
+          </label>
+          <input
+            id={`${idPrefix}-monthly-amount`}
+            name="monthlyAmount"
+            required
+            placeholder="R$ 0,00"
+            defaultValue={defaultMonthlyAmount}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">
+            Lançamos esse valor todo mês em “Contas a pagar” e calculamos a data projetada de atingimento a partir
+            dele.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function NewGoalForm() {
   const [state, action, pending] = useActionState<GoalFormState, FormData>(createGoalAction, { status: "idle" });
 
@@ -64,16 +145,7 @@ export function NewGoalForm() {
         </label>
         <input id="goal-target" name="target" required placeholder="R$ 0,00" className={inputClass} />
       </div>
-      <div>
-        <label htmlFor="goal-target-date" className="block text-sm font-medium">
-          Prazo (opcional)
-        </label>
-        <input id="goal-target-date" name="targetDate" type="date" className={inputClass} />
-        <p className="mt-1 text-xs text-muted-foreground">
-          Com prazo, criamos uma conta a pagar mensal em “Contas a pagar” lembrando o valor do aporte — pagá-la já
-          lança o valor na categoria da meta.
-        </p>
-      </div>
+      <PlanFields idPrefix="goal-new" defaultMode="none" />
       <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
         Criamos uma categoria dedicada para esta meta. O progresso acompanha os lançamentos (receita e despesa) que
         você fizer nela em <strong>Lançamentos</strong> — nada é alocado automaticamente ao criar a meta.
@@ -90,11 +162,20 @@ export function EditGoalForm({
   goal,
   onDone,
 }: {
-  goal: { id: string; name: string; kind: string; targetAmountCents: number; targetDate: string | null };
+  goal: {
+    id: string;
+    name: string;
+    kind: string;
+    targetAmountCents: number;
+    targetDate: string | null;
+    monthlyAmountCents: number | null;
+  };
   onDone: () => void;
 }) {
   const [state, action, pending] = useActionState<GoalFormState, FormData>(updateGoalAction, { status: "idle" });
   if (state.status === "ok") onDone();
+
+  const defaultMode = goal.monthlyAmountCents ? "amount" : goal.targetDate ? "date" : "none";
 
   return (
     <form action={action} className="space-y-3 border-t border-border pt-3">
@@ -129,21 +210,17 @@ export function EditGoalForm({
           className={inputClass}
         />
       </div>
-      <div>
-        <label htmlFor={`edit-date-${goal.id}`} className="block text-xs font-medium text-muted-foreground">
-          Prazo (opcional)
-        </label>
-        <input
-          id={`edit-date-${goal.id}`}
-          name="targetDate"
-          type="date"
-          defaultValue={goal.targetDate ?? ""}
-          className={inputClass}
-        />
-        <p className="mt-1 text-xs text-muted-foreground">
-          Mudar o valor-alvo ou o prazo recalcula o aporte mensal da conta a pagar.
-        </p>
-      </div>
+      <PlanFields
+        idPrefix={`edit-${goal.id}`}
+        defaultMode={defaultMode}
+        defaultTargetDate={goal.targetDate ?? undefined}
+        defaultMonthlyAmount={
+          goal.monthlyAmountCents ? (goal.monthlyAmountCents / 100).toFixed(2) : undefined
+        }
+      />
+      <p className="text-xs text-muted-foreground">
+        Mudar o valor-alvo, o prazo ou o aporte recalcula automaticamente o outro lado do plano.
+      </p>
       <FormMessage state={state} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={pending}>
@@ -166,6 +243,7 @@ export function GoalItem({
     kind: string;
     targetAmountCents: number;
     targetDate: string | null;
+    monthlyAmountCents: number | null;
     categoryName: string;
     currentAmountCents: number;
     progressPct: number;
@@ -181,7 +259,9 @@ export function GoalItem({
           <p className="truncate font-medium">{goal.name}</p>
           <p className="text-xs text-muted-foreground">
             {KIND_LABEL[goal.kind] ?? goal.kind} · categoria: {goal.categoryName}
-            {goal.targetDate ? ` · prazo ${goal.targetDate.slice(0, 10)}` : ""}
+            {goal.targetDate
+              ? ` · ${goal.monthlyAmountCents ? "data projetada" : "prazo"} ${goal.targetDate.slice(0, 10)}`
+              : ""}
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
@@ -209,7 +289,14 @@ export function GoalItem({
       ) : null}
       {editing ? (
         <EditGoalForm
-          goal={{ id: goal.id, name: goal.name, kind: goal.kind, targetAmountCents: goal.targetAmountCents, targetDate: goal.targetDate }}
+          goal={{
+            id: goal.id,
+            name: goal.name,
+            kind: goal.kind,
+            targetAmountCents: goal.targetAmountCents,
+            targetDate: goal.targetDate,
+            monthlyAmountCents: goal.monthlyAmountCents,
+          }}
           onDone={() => setEditing(false)}
         />
       ) : null}

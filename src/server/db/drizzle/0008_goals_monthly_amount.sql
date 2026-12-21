@@ -1,0 +1,1 @@
+ALTER TABLE "goals" ADD COLUMN "monthly_amount_cents" integer;

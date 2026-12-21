@@ -449,12 +449,24 @@ export const createGoalSchema = z
     kind: z.enum(GOAL_KINDS).optional().default('saving'),
     target: z.string().trim().min(1).max(32).optional(),
     target_cents: z.number().int().optional(),
+    /** Modo "por prazo": calculamos o aporte mensal. Mutuamente exclusivo com monthly_amount(_cents). */
     target_date: isoDateSchema.optional(),
+    /** Modo "por valor": aporte mensal fixo; calculamos a data projetada. */
+    monthly_amount: z.string().trim().min(1).max(32).optional(),
+    monthly_amount_cents: z.number().int().optional(),
   })
   .strict()
   .refine((v) => (v.target === undefined) !== (v.target_cents === undefined), {
     message: 'Informe exatamente um entre target e target_cents.',
     path: ['target'],
+  })
+  .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre monthly_amount e monthly_amount_cents.',
+    path: ['monthly_amount'],
+  })
+  .refine((v) => !(v.target_date !== undefined && (v.monthly_amount !== undefined || v.monthly_amount_cents !== undefined)), {
+    message: 'Informe target_date OU monthly_amount(_cents), não os dois.',
+    path: ['target_date'],
   });
 
 export const patchGoalSchema = z
@@ -464,11 +476,21 @@ export const patchGoalSchema = z
     target: z.string().trim().min(1).max(32).optional(),
     target_cents: z.number().int().optional(),
     target_date: isoDateSchema.nullable().optional(),
+    monthly_amount: z.string().trim().min(1).max(32).optional(),
+    monthly_amount_cents: z.number().int().optional(),
   })
   .strict()
   .refine((v) => !(v.target !== undefined && v.target_cents !== undefined), {
     message: 'Informe no máximo um entre target e target_cents.',
     path: ['target'],
+  })
+  .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre monthly_amount e monthly_amount_cents.',
+    path: ['monthly_amount'],
+  })
+  .refine((v) => !(v.target_date !== undefined && (v.monthly_amount !== undefined || v.monthly_amount_cents !== undefined)), {
+    message: 'Informe target_date OU monthly_amount(_cents), não os dois.',
+    path: ['target_date'],
   });
 
 // ---------------------------------------------------------------------------
