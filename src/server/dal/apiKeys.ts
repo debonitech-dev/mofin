@@ -209,6 +209,32 @@ export async function revokeApiKey(ctx: WalletContext, apiKeyId: string): Promis
   return true;
 }
 
+/**
+ * Troca os escopos de uma chave existente (sem revogar/recriar). Membro: só
+ * as próprias. Owner: qualquer chave da carteira. Retorna `false` se a chave
+ * não existe/não é visível/já está revogada (o chamador responde 404).
+ */
+export async function updateApiKeyScopes(ctx: WalletContext, apiKeyId: string, scopes: ApiScope[]): Promise<boolean> {
+  const unique = Array.from(new Set(scopes.filter(isApiScope)));
+  if (unique.length === 0) throw new Error('Selecione ao menos um escopo.');
+
+  const ownership = ctx.role === 'owner' ? undefined : eq(apiKeys.userId, ctx.userId);
+  const [row] = await ctx.db
+    .update(apiKeys)
+    .set({ scopes: unique })
+    .where(and(eq(apiKeys.id, apiKeyId), eq(apiKeys.walletId, ctx.walletId), isNull(apiKeys.revokedAt), ownership))
+    .returning({ id: apiKeys.id, userId: apiKeys.userId });
+  if (!row) return false;
+
+  logger.info({
+    event: row.userId === ctx.userId ? 'api_key_scopes_updated' : 'api_key_scopes_updated_admin',
+    walletId: ctx.walletId,
+    userId: ctx.userId,
+    apiKeyId: row.id,
+  });
+  return true;
+}
+
 /** Revoga todas as chaves ativas de um usuário (remoção de membro — §4.4). */
 export async function revokeAllApiKeysForUser(db: Database, walletId: string, userId: string): Promise<number> {
   const rows = await db

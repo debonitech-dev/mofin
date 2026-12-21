@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   createApiKeyAction,
   revokeApiKeyAction,
+  updateApiKeyScopesAction,
   type CreateApiKeyState,
 } from "@/server/actions/apiKeys";
 
@@ -174,6 +175,7 @@ function NewKeyPanel({ plaintext, name, onDone }: { plaintext: string; name: str
 
 function KeyItem({ item }: { item: ApiKeyRow }) {
   const [pending, startTransition] = useTransition();
+  const [editing, setEditing] = useState(false);
 
   function revoke() {
     const who = item.isOwn ? "" : ` de ${item.ownerName}`;
@@ -188,24 +190,86 @@ function KeyItem({ item }: { item: ApiKeyRow }) {
   }
 
   return (
-    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm">
-      <div className="min-w-0 space-y-0.5">
-        <p className="font-medium">
-          {item.name}
-          {item.ownerName ? <span className="font-normal text-muted-foreground"> · {item.ownerName}</span> : null}
-        </p>
-        <p className="font-mono text-xs text-muted-foreground">{item.prefix}…</p>
-        <p className="text-xs text-muted-foreground">
-          Último uso: {formatDate(item.lastUsedAt)} · Criada em {formatDate(item.createdAt)}
-          {item.revokedAt ? ` · Revogada em ${formatDate(item.revokedAt)}` : ""}
-        </p>
-        <p className="text-xs text-muted-foreground">{item.scopes.join(", ")}</p>
+    <li className="space-y-3 rounded-xl border border-border bg-card p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-medium">
+            {item.name}
+            {item.ownerName ? <span className="font-normal text-muted-foreground"> · {item.ownerName}</span> : null}
+          </p>
+          <p className="font-mono text-xs text-muted-foreground">{item.prefix}…</p>
+          <p className="text-xs text-muted-foreground">
+            Último uso: {formatDate(item.lastUsedAt)} · Criada em {formatDate(item.createdAt)}
+            {item.revokedAt ? ` · Revogada em ${formatDate(item.revokedAt)}` : ""}
+          </p>
+          <p className="text-xs text-muted-foreground">{item.scopes.join(", ")}</p>
+        </div>
+        {item.revokedAt ? null : (
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
+              {editing ? "Fechar" : "Editar permissões"}
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={revoke} disabled={pending}>
+              {pending ? "Revogando…" : "Revogar"}
+            </Button>
+          </div>
+        )}
       </div>
-      {item.revokedAt ? null : (
-        <Button type="button" variant="destructive" size="sm" onClick={revoke} disabled={pending}>
-          {pending ? "Revogando…" : "Revogar"}
-        </Button>
-      )}
+      {editing ? <EditScopesForm item={item} onDone={() => setEditing(false)} /> : null}
     </li>
+  );
+}
+
+function EditScopesForm({ item, onDone }: { item: ApiKeyRow; onDone: () => void }) {
+  const [pending, startTransition] = useTransition();
+  const [selected, setSelected] = useState<Set<string>>(new Set(item.scopes));
+
+  function toggle(value: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value);
+      else next.add(value);
+      return next;
+    });
+  }
+
+  function save() {
+    startTransition(async () => {
+      const result = await updateApiKeyScopesAction(item.id, Array.from(selected));
+      if (result.ok) {
+        toast.success("Permissões atualizadas.");
+        onDone();
+      } else {
+        toast.error(result.message ?? "Não foi possível atualizar.");
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-3 border-t border-border pt-3">
+      <fieldset className="space-y-2">
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">Permissões desta chave</legend>
+        {SCOPE_OPTIONS.map((s) => (
+          <label key={s.value} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={selected.has(s.value)}
+              onChange={() => toggle(s.value)}
+              className="size-4"
+            />
+            <span>{s.label}</span>
+            <code className="text-xs text-muted-foreground">{s.value}</code>
+          </label>
+        ))}
+      </fieldset>
+      <div className="flex gap-2">
+        <Button type="button" size="sm" onClick={save} disabled={pending || selected.size === 0}>
+          {pending ? "Salvando…" : "Salvar permissões"}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onDone} disabled={pending}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
   );
 }

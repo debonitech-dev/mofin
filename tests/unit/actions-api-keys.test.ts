@@ -53,6 +53,30 @@ describe('server/actions/apiKeys', () => {
     expect(result.prefix).toBeTruthy();
   });
 
+  it('updateApiKeyScopesAction: edita os escopos sem revogar/recriar a chave', async () => {
+    const { createApiKeyAction, updateApiKeyScopesAction } = await import('@/server/actions/apiKeys');
+    const { listApiKeys } = await import('@/server/dal/apiKeys');
+
+    const fd = new FormData();
+    fd.append('name', 'Assistente editável');
+    fd.append('scopes', 'transactions:write');
+    const created = await createApiKeyAction({ status: 'idle' }, fd);
+    if (created.status !== 'created') throw new Error('unreachable');
+
+    const ctx = createTestWalletContext({ db: testDb, walletId, userId });
+    const [key] = await listApiKeys(ctx);
+    expect(key).toBeDefined();
+
+    expect(await updateApiKeyScopesAction('not-a-uuid', ['transactions:write'])).toMatchObject({ ok: false });
+    expect(await updateApiKeyScopesAction(key!.id, [])).toMatchObject({ ok: false });
+
+    const updated = await updateApiKeyScopesAction(key!.id, ['transactions:read', 'bills:read']);
+    expect(updated).toEqual({ ok: true });
+
+    const [refreshed] = await listApiKeys(ctx);
+    expect(refreshed!.scopes.sort()).toEqual(['bills:read', 'transactions:read']);
+  });
+
   it('revokeApiKeyAction: id inválido, inexistente e sucesso revogando a chave criada', async () => {
     const { listApiKeys } = await import('@/server/dal/apiKeys');
 

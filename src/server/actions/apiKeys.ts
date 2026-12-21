@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { API_SCOPES, createApiKey, revokeApiKey } from '@/server/dal/apiKeys';
+import { API_SCOPES, createApiKey, revokeApiKey, updateApiKeyScopes } from '@/server/dal/apiKeys';
 import { requireWalletContext } from '@/server/dal/context';
 import { createRateLimiter } from '@/server/security/ratelimit';
 
@@ -39,6 +39,27 @@ export async function createApiKeyAction(_prev: CreateApiKeyState, formData: For
   const { apiKey, plaintext } = await createApiKey(ctx, parsed.data);
   revalidatePath('/configuracoes/api');
   return { status: 'created', plaintext, prefix: apiKey.prefix, name: apiKey.name };
+}
+
+const updateScopesSchema = z.object({
+  apiKeyId: z.uuid(),
+  scopes: z.array(z.enum(API_SCOPES)).min(1, 'Selecione ao menos um escopo.'),
+});
+
+/** Edita os escopos de uma chave existente — sem precisar revogar e criar outra. */
+export async function updateApiKeyScopesAction(
+  apiKeyId: string,
+  scopes: string[],
+): Promise<{ ok: boolean; message?: string }> {
+  const ctx = await requireWalletContext();
+  const parsed = updateScopesSchema.safeParse({ apiKeyId, scopes });
+  if (!parsed.success) return { ok: false, message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
+  const limited = await writeLimiter.limit(`user:${ctx.userId}`);
+  if (!limited.success) return { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' };
+
+  const ok = await updateApiKeyScopes(ctx, parsed.data.apiKeyId, parsed.data.scopes);
+  revalidatePath('/configuracoes/api');
+  return ok ? { ok } : { ok, message: 'Chave não encontrada ou já revogada.' };
 }
 
 export async function revokeApiKeyAction(apiKeyId: string): Promise<{ ok: boolean; message?: string }> {
