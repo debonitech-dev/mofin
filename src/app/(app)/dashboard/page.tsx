@@ -71,7 +71,11 @@ export default async function DashboardPage({
       />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Card data-testid="dashboard-total-balance-card" size="sm" className="col-span-2 sm:col-span-1">
+        <Card
+          data-testid="dashboard-total-balance-card"
+          size="sm"
+          className="col-span-2 animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-500 ease-out sm:col-span-1"
+        >
           <CardHeader>
             <CardTitle>Saldo total</CardTitle>
           </CardHeader>
@@ -79,8 +83,14 @@ export default async function DashboardPage({
             <p className="font-mono text-xl font-semibold">{formatBRL(balance.totalCents)}</p>
           </CardContent>
         </Card>
-        {balance.accounts.map((account) => (
-          <Card key={account.id} data-testid="dashboard-account-balance-card" size="sm">
+        {balance.accounts.map((account, i) => (
+          <Card
+            key={account.id}
+            data-testid="dashboard-account-balance-card"
+            size="sm"
+            className="animate-in fade-in slide-in-from-bottom-2 fill-mode-backwards duration-500 ease-out"
+            style={{ animationDelay: `${(i + 1) * 60}ms` }}
+          >
             <CardHeader>
               <CardTitle className="truncate">{account.name}</CardTitle>
             </CardHeader>
