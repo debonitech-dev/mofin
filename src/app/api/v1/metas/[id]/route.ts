@@ -2,7 +2,7 @@ import { apiRoute, readJsonBody } from '@/server/api/bearer';
 import { apiError, apiNotFound, apiSuccess } from '@/server/api/respond';
 import { MAX_BODY_BYTES, idParamSchema, patchGoalSchema, resolveAmountCentsValue, zodErrorMessage } from '@/server/api/schemas';
 import { serializeGoal } from '@/server/api/serialize';
-import { archiveGoal, getGoal, updateGoal } from '@/server/dal/goals';
+import { archiveGoal, getGoal, hardDeleteGoal, updateGoal } from '@/server/dal/goals';
 
 /** GET /api/v1/metas/{id} (escopo goals:read). */
 export const GET = apiRoute<{ id: string }>('v1.metas.get', 'goals:read', async (_request, auth, params) => {
@@ -58,10 +58,28 @@ export const PATCH = apiRoute<{ id: string }>('v1.metas.update', 'goals:write', 
   }
 });
 
-/** DELETE /api/v1/metas/{id} (escopo goals:write) — arquivamento soft; a conta e o histórico ficam intactos. */
-export const DELETE = apiRoute<{ id: string }>('v1.metas.delete', 'goals:write', async (_request, auth, params) => {
+/**
+ * DELETE /api/v1/metas/{id} (escopo goals:write).
+ * - Sem `?force=true`: arquivamento soft; a conta e o histórico ficam intactos.
+ * - Com `?force=true`: remove a meta do banco. Tem aporte lançado ⇒
+ *   `409 has_linked_records` (apague os lançamentos antes, um a um).
+ */
+export const DELETE = apiRoute<{ id: string }>('v1.metas.delete', 'goals:write', async (request, auth, params) => {
   const idParsed = idParamSchema.safeParse(params);
   if (!idParsed.success) return apiNotFound();
+
+  if (request.nextUrl.searchParams.get('force') === 'true') {
+    try {
+      const result = await hardDeleteGoal(auth.ctx, idParsed.data.id);
+      if (!result.ok) {
+        return apiError(409, 'has_linked_records', `Meta tem ${result.linkedCount} lançamento(s) vinculado(s). Apague-os antes.`);
+      }
+      return apiSuccess({ deleted: true });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Meta não encontrada.') return apiNotFound();
+      throw error;
+    }
+  }
 
   const current = await getGoal(auth.ctx, idParsed.data.id);
   if (!current) return apiNotFound();

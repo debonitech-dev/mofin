@@ -1042,3 +1042,130 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
     expect(alreadyPaidOff.status).toBe(409);
   });
 });
+
+describe('DELETE ?force=true — exclusão definitiva', () => {
+  it('dívida sem pagamento: force=true apaga de verdade; GET depois dá 404 e some das pendências', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Teste force', target: '100.00', monthly_amount: '50.00', due_day: 1 } }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+
+    const deleted = await dividaRoute.DELETE(req(`/dividas/${id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ deleted: true });
+
+    expect((await dividaRoute.GET(req(`/dividas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(404);
+    const list = await (await dividasRoute.GET(req('/dividas', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((d: { id: string }) => d.id === id)).toBe(false);
+    const pending = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
+    expect(pending.data.some((b: { id: string; description: string }) => b.description.includes('Teste force'))).toBe(false);
+  });
+
+  it('dívida com pagamento: force=true recusa com 409 has_linked_records e não apaga nada', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Teste force paga', target: '100.00', monthly_amount: '50.00', due_day: 1 } }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+    await dividaPagamentosRoute.POST(req(`/dividas/${id}/pagamentos`, { method: 'POST', key: ownerKey, body: { amount: '50.00' } }), {
+      params: Promise.resolve({ id }),
+    });
+
+    const refused = await dividaRoute.DELETE(req(`/dividas/${id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.code).toBe('has_linked_records');
+
+    expect((await dividaRoute.GET(req(`/dividas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(200);
+  });
+
+  it('meta sem aporte: force=true apaga de verdade; com aporte recusa com 409', async () => {
+    const created = await (
+      await metasRoute.POST(req('/metas', { method: 'POST', key: ownerKey, body: { name: 'Meta force', kind: 'other', target: '500.00' } }), noParams)
+    ).json();
+    const id = created.goal.id as string;
+
+    const deleted = await metaRoute.DELETE(req(`/metas/${id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(await deleted.json()).toEqual({ deleted: true });
+    expect((await metaRoute.GET(req(`/metas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(404);
+
+    const created2 = await (
+      await metasRoute.POST(req('/metas', { method: 'POST', key: ownerKey, body: { name: 'Meta force 2', kind: 'other', target: '500.00' } }), noParams)
+    ).json();
+    const id2 = created2.goal.id as string;
+    await lancamentos.POST(
+      req('/lancamentos', {
+        method: 'POST',
+        key: ownerKey,
+        body: {
+          type: 'expense',
+          amount: '50.00',
+          description: 'Aporte',
+          occurred_on: todayIso(),
+          category_id: created2.goal.category.id,
+          idempotency_key: 'force-delete-goal-aporte',
+        },
+      }),
+      noParams,
+    );
+    const refused = await metaRoute.DELETE(req(`/metas/${id2}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id: id2 }),
+    });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.code).toBe('has_linked_records');
+  });
+
+  it('conta a pagar pendente: force=true apaga; paga: force=true recusa com 409', async () => {
+    const created = await (
+      await billsRoute.POST(
+        req('/bills', {
+          method: 'POST',
+          key: ownerKey,
+          body: { description: 'Conta force', amount: '20.00', due_date: addToIsoDate(todayIso(), { months: 1 }) },
+        }),
+        noParams,
+      )
+    ).json();
+    const id = created.bill.id as string;
+
+    const deleted = await billRoute.DELETE(req(`/bills/${id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(await deleted.json()).toEqual({ deleted: true });
+    expect(
+      (await billRoute.PATCH(req(`/bills/${id}`, { method: 'PATCH', key: ownerKey, body: { status: 'canceled' } }), {
+        params: Promise.resolve({ id }),
+      })).status,
+    ).toBe(404);
+
+    const created2 = await (
+      await billsRoute.POST(
+        req('/bills', {
+          method: 'POST',
+          key: ownerKey,
+          body: { description: 'Conta force paga', amount: '20.00', due_date: todayIso() },
+        }),
+        noParams,
+      )
+    ).json();
+    const id2 = created2.bill.id as string;
+    await billRoute.PATCH(req(`/bills/${id2}`, { method: 'PATCH', key: ownerKey, body: { status: 'paid' } }), {
+      params: Promise.resolve({ id: id2 }),
+    });
+    const refused = await billRoute.DELETE(req(`/bills/${id2}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id: id2 }),
+    });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error.code).toBe('has_linked_records');
+  });
+});

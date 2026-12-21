@@ -3,7 +3,7 @@ import { addMonths, differenceInCalendarMonths, format, parseISO } from 'date-fn
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { todayInTz } from '@/lib/dates';
-import { bills, categories, goals, transactions } from '@/server/db/schema';
+import { billRecurrences, bills, categories, goals, transactions } from '@/server/db/schema';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import { cancelBillSeries, createRecurringBill, updateBill } from './bills';
 import type { WalletContext } from './context';
@@ -393,6 +393,51 @@ export async function updateGoal(ctx: WalletContext, goalId: string, patch: Goal
 }
 
 /** Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos (só param de contar como "ativa"). */
+export type HardDeleteResult = { ok: true } | { ok: false; linkedCount: number };
+
+async function countTransactionsInCategory(ctx: WalletContext, categoryId: string): Promise<number> {
+  const rows = await ctx.db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.categoryId, categoryId), isNull(transactions.deletedAt)));
+  return rows.length;
+}
+
+/**
+ * Exclusão definitiva (`?force=true` na API). Recusa se houver lançamento
+ * (aporte) na categoria dedicada — excluir o histórico exige apagar os
+ * lançamentos antes, um a um, nunca em cascata silenciosa. Sem lançamentos,
+ * remove a meta e sua série de conta a pagar do banco; a categoria dedicada
+ * é arquivada (nunca fica órfã, mas não é removida — pode ter sido usada
+ * por `budgets`/`recurring_rules`).
+ */
+export async function hardDeleteGoal(ctx: WalletContext, goalId: string): Promise<HardDeleteResult> {
+  return ctx.db.transaction(async (tx): Promise<HardDeleteResult> => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const [row] = await tx
+      .select()
+      .from(goals)
+      .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)))
+      .for('update')
+      .limit(1);
+    if (!row) throw new Error('Meta não encontrada.');
+
+    const linkedCount = await countTransactionsInCategory(txCtx, row.categoryId);
+    if (linkedCount > 0) return { ok: false, linkedCount };
+
+    if (row.billRecurrenceId) {
+      await tx.delete(bills).where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, row.billRecurrenceId)));
+      await tx.delete(billRecurrences).where(and(eq(billRecurrences.walletId, ctx.walletId), eq(billRecurrences.id, row.billRecurrenceId)));
+    }
+    await tx.delete(goals).where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)));
+    await tx
+      .update(categories)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, row.categoryId), isNull(categories.archivedAt)));
+    return { ok: true };
+  });
+}
+
 export async function archiveGoal(ctx: WalletContext, goalId: string): Promise<void> {
   return ctx.db.transaction(async (tx) => {
     const txCtx: WalletContext = { ...ctx, db: tx };

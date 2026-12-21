@@ -506,6 +506,30 @@ export async function cancelBill(ctx: WalletContext, billId: string, today: stri
   return markBillStatus(ctx, billId, { status: 'canceled' }, today);
 }
 
+export type HardDeleteBillResult = { outcome: 'not_found' } | { outcome: 'linked'; linkedCount: number } | { outcome: 'deleted' };
+
+/**
+ * Exclusão definitiva (`?force=true` na API). Uma conta paga tem um
+ * lançamento vinculado (`paid_transaction_id`) — recusa; apague o lançamento
+ * primeiro (`DELETE /api/v1/lancamentos/{id}`). Pendente ou cancelada:
+ * remove a linha do banco (nada referencia `bills.id`, então é seguro).
+ */
+export async function hardDeleteBill(ctx: WalletContext, billId: string): Promise<HardDeleteBillResult> {
+  return ctx.db.transaction(async (tx): Promise<HardDeleteBillResult> => {
+    const [bill] = await tx
+      .select()
+      .from(bills)
+      .where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)))
+      .for('update')
+      .limit(1);
+    if (!bill) return { outcome: 'not_found' };
+    if (bill.status === 'paid' || bill.paidTransactionId) return { outcome: 'linked', linkedCount: 1 };
+
+    await tx.delete(bills).where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)));
+    return { outcome: 'deleted' };
+  });
+}
+
 /**
  * Cancela todas as contas ainda pendentes de uma série (`recurrence_id`) —
  * as já pagas ou canceladas não são tocadas. Retorna quantas foram canceladas.

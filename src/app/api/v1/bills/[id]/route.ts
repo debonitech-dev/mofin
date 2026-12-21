@@ -9,7 +9,7 @@ import {
   zodErrorMessage,
 } from '@/server/api/schemas';
 import { serializeBill } from '@/server/api/serialize';
-import { markBillStatus } from '@/server/dal/bills';
+import { cancelBill, hardDeleteBill, markBillStatus } from '@/server/dal/bills';
 
 /**
  * PATCH /api/v1/bills/{id} (escopo bills:write)
@@ -55,5 +55,35 @@ export const PATCH = apiRoute<{ id: string }>('v1.bills.update', 'bills:write', 
       return apiError(409, 'invalid_transition', `Conta está com status "${result.currentStatus}".`);
     default:
       return apiSuccess({ bill: serializeBill(result.bill, today), changed: result.outcome === 'updated' });
+  }
+});
+
+/**
+ * DELETE /api/v1/bills/{id} (escopo bills:write).
+ * - Sem `?force=true`: cancela (mesmo efeito de `PATCH {"status":"canceled"}`).
+ * - Com `?force=true`: remove a linha do banco. Conta paga tem lançamento
+ *   vinculado ⇒ `409 has_linked_records` (apague o lançamento antes).
+ */
+export const DELETE = apiRoute<{ id: string }>('v1.bills.delete', 'bills:write', async (request, auth, params) => {
+  const idParsed = billIdParamSchema.safeParse(params);
+  if (!idParsed.success) return apiNotFound();
+
+  if (request.nextUrl.searchParams.get('force') === 'true') {
+    const result = await hardDeleteBill(auth.ctx, idParsed.data.id);
+    if (result.outcome === 'not_found') return apiNotFound();
+    if (result.outcome === 'linked') {
+      return apiError(409, 'has_linked_records', `Conta paga tem ${result.linkedCount} lançamento vinculado. Apague-o antes.`);
+    }
+    return apiSuccess({ deleted: true });
+  }
+
+  const result = await cancelBill(auth.ctx, idParsed.data.id, todayIso());
+  switch (result.outcome) {
+    case 'not_found':
+      return apiNotFound();
+    case 'conflict':
+      return apiError(409, 'invalid_transition', `Conta está com status "${result.currentStatus}".`);
+    default:
+      return apiSuccess({ canceled: true });
   }
 });

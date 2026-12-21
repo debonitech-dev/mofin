@@ -2,7 +2,7 @@ import { apiRoute, readJsonBody } from '@/server/api/bearer';
 import { apiError, apiNotFound, apiSuccess } from '@/server/api/respond';
 import { MAX_BODY_BYTES, idParamSchema, patchDebtSchema, resolveAmountCentsValue, zodErrorMessage } from '@/server/api/schemas';
 import { serializeDebt } from '@/server/api/serialize';
-import { archiveDebt, getDebt, updateDebt } from '@/server/dal/debts';
+import { archiveDebt, getDebt, hardDeleteDebt, updateDebt } from '@/server/dal/debts';
 
 /** GET /api/v1/dividas/{id} (escopo debts:read). */
 export const GET = apiRoute<{ id: string }>('v1.dividas.get', 'debts:read', async (_request, auth, params) => {
@@ -62,10 +62,28 @@ export const PATCH = apiRoute<{ id: string }>('v1.dividas.update', 'debts:write'
   }
 });
 
-/** DELETE /api/v1/dividas/{id} (escopo debts:write) — arquivamento soft; a categoria e o histórico ficam intactos. */
-export const DELETE = apiRoute<{ id: string }>('v1.dividas.delete', 'debts:write', async (_request, auth, params) => {
+/**
+ * DELETE /api/v1/dividas/{id} (escopo debts:write).
+ * - Sem `?force=true`: arquivamento soft; a categoria e o histórico ficam intactos.
+ * - Com `?force=true`: remove a dívida do banco. Tem pagamento lançado ⇒
+ *   `409 has_linked_records` (apague os lançamentos antes, um a um).
+ */
+export const DELETE = apiRoute<{ id: string }>('v1.dividas.delete', 'debts:write', async (request, auth, params) => {
   const idParsed = idParamSchema.safeParse(params);
   if (!idParsed.success) return apiNotFound();
+
+  if (request.nextUrl.searchParams.get('force') === 'true') {
+    try {
+      const result = await hardDeleteDebt(auth.ctx, idParsed.data.id);
+      if (!result.ok) {
+        return apiError(409, 'has_linked_records', `Dívida tem ${result.linkedCount} pagamento(s) vinculado(s). Apague-os antes.`);
+      }
+      return apiSuccess({ deleted: true });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Dívida não encontrada.') return apiNotFound();
+      throw error;
+    }
+  }
 
   const current = await getDebt(auth.ctx, idParsed.data.id);
   if (!current) return apiNotFound();

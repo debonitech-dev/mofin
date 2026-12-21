@@ -474,6 +474,43 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
   });
 }
 
+export type HardDeleteResult = { ok: true } | { ok: false; linkedCount: number };
+
+/**
+ * Exclusão definitiva (`?force=true` na API). Recusa se houver pagamento
+ * (lançamento) na categoria dedicada — excluir o histórico exige apagar os
+ * lançamentos antes, um a um, nunca em cascata silenciosa. Sem pagamentos,
+ * não pode haver conta "paga" vinculada (ela teria criado um lançamento), só
+ * pendente/cancelada — remove a dívida e suas contas do banco; a categoria
+ * dedicada é arquivada (nunca fica órfã, mas não é removida — pode ter sido
+ * usada por `budgets`/`recurring_rules`).
+ */
+export async function hardDeleteDebt(ctx: WalletContext, debtId: string): Promise<HardDeleteResult> {
+  return ctx.db.transaction(async (tx): Promise<HardDeleteResult> => {
+    const [row] = await tx
+      .select()
+      .from(debts)
+      .where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, debtId)))
+      .for('update')
+      .limit(1);
+    if (!row) throw new Error('Dívida não encontrada.');
+
+    const linkedRows = await tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.categoryId, row.categoryId), isNull(transactions.deletedAt)));
+    if (linkedRows.length > 0) return { ok: false, linkedCount: linkedRows.length };
+
+    await tx.delete(bills).where(and(eq(bills.walletId, ctx.walletId), eq(bills.debtId, debtId)));
+    await tx.delete(debts).where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, debtId)));
+    await tx
+      .update(categories)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, row.categoryId), isNull(categories.archivedAt)));
+    return { ok: true };
+  });
+}
+
 /** Arquivamento soft — categoria e histórico de pagamentos continuam intactos. */
 export async function archiveDebt(ctx: WalletContext, debtId: string): Promise<void> {
   return ctx.db.transaction(async (tx) => {

@@ -427,6 +427,23 @@ Resposta `200`: `{ "bill": { … status "paid", "paid_transaction_id": "…" }, 
 
 Um ID inválido ou de outra carteira responde `404 not_found`.
 
+### DELETE /api/v1/bills/{id}
+
+Escopo: `bills:write`.
+
+- Sem `?force=true`: cancela (mesmo efeito de `PATCH {"status":"canceled"}`). Transição inválida (já paga/cancelada) ⇒ `409 invalid_transition`.
+- Com `?force=true`: **exclusão definitiva** — remove a linha do banco. Uma conta **paga** tem lançamento vinculado e a exclusão é recusada:
+
+```bash
+curl -s -X DELETE "https://<app>.vercel.app/api/v1/bills/7c1e0000-0000-4000-8000-000000000000?force=true" \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+```json
+{ "error": { "code": "has_linked_records", "message": "Conta paga tem 1 lançamento vinculado. Apague-o antes." } }
+```
+→ `409`. Apague o lançamento (`DELETE /api/v1/lancamentos/{id}`) antes de tentar de novo. Uma conta pendente ou cancelada é excluída direto: `200 { "deleted": true }`.
+
 ### PATCH /api/v1/lancamentos/{id}
 
 Escopo: `transactions:write`. Edita um lançamento manual ou de importação (transferências não podem ser editadas por aqui — respondem `409 not_editable`). Todos os campos são opcionais; envie só o que quer mudar.
@@ -557,7 +574,20 @@ Escopo: `goals:write`. Edita `name`, `kind`, `target`/`target_cents` e `target_d
 
 ### DELETE /api/v1/metas/{id}
 
-Escopo: `goals:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a conta a pagar pendente da série é cancelada. Já arquivada ⇒ `409 already_archived`.
+Escopo: `goals:write`.
+
+- Sem `?force=true`: arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a conta a pagar pendente da série é cancelada. Já arquivada ⇒ `409 already_archived`.
+- Com `?force=true`: **exclusão definitiva** — remove a meta (e sua série de conta a pagar) do banco; a categoria dedicada é arquivada (nunca fica órfã). Tem aporte lançado ⇒ `409 has_linked_records`:
+
+```bash
+curl -s -X DELETE "https://<app>.vercel.app/api/v1/metas/7c1e0000-0000-4000-8000-000000000000?force=true" \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+```json
+{ "error": { "code": "has_linked_records", "message": "Meta tem 2 lançamento(s) vinculado(s). Apague-os antes." } }
+```
+→ `409`. Apague os lançamentos da categoria da meta (`DELETE /api/v1/lancamentos/{id}`, um a um — nunca em cascata) antes de tentar de novo. Sem nenhum aporte, exclui direto: `200 { "deleted": true }`; um `GET` depois responde `404`.
 
 ### GET /api/v1/dividas
 
@@ -656,7 +686,20 @@ Resposta `200`: `{ "debt": { … } }`. ID inválido/de outra carteira ⇒ `404 n
 
 ### DELETE /api/v1/dividas/{id}
 
-Escopo: `debts:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a parcela pendente é cancelada. Já arquivada ⇒ `409 already_archived`.
+Escopo: `debts:write`.
+
+- Sem `?force=true`: arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a parcela pendente é cancelada. Já arquivada ⇒ `409 already_archived`.
+- Com `?force=true`: **exclusão definitiva** — remove a dívida (e suas parcelas em `/api/v1/bills`) do banco; a categoria dedicada é arquivada (nunca fica órfã). Tem pagamento lançado ⇒ `409 has_linked_records`:
+
+```bash
+curl -s -X DELETE "https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-8000-000000000000?force=true" \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+```json
+{ "error": { "code": "has_linked_records", "message": "Dívida tem 1 pagamento(s) vinculado(s). Apague-os antes." } }
+```
+→ `409`. Apague os lançamentos da categoria da dívida (`DELETE /api/v1/lancamentos/{id}`, um a um — nunca em cascata) antes de tentar de novo. Sem nenhum pagamento, exclui direto: `200 { "deleted": true }`; um `GET` depois responde `404`, e a dívida some de `GET /dividas` e de `/pendencias`.
 
 ### POST /api/v1/dividas/{id}/pagamentos
 
