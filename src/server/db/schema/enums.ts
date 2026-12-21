@@ -38,3 +38,16 @@ export const billStatus = pgEnum('bill_status', ['pending', 'paid', 'canceled'])
 
 /** Categoria descritiva de uma meta financeira (§ metas): sem efeito no cálculo de progresso. */
 export const goalKind = pgEnum('goal_kind', ['saving', 'travel', 'debt', 'other']);
+
+/**
+ * `reduce_term`: mantém o valor das parcelas e encurta/estende o prazo quando
+ * o pagamento foge do planejado (única implementada no v1). `reduce_installment`
+ * mantém o prazo e recalcula o valor das próximas parcelas — reservado para o
+ * futuro, ainda não oferecido na UI/API.
+ */
+export const debtAmortizationMode = pgEnum('debt_amortization_mode', [
+  'reduce_term',
+  'reduce_installment',
+]);
+
+export const debtStatus = pgEnum('debt_status', ['active', 'paid_off']);

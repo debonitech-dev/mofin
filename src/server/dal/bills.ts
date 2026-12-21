@@ -1,8 +1,9 @@
 import 'server-only';
 import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
-import { billRecurrences, bills, categories, financialAccounts } from '@/server/db/schema';
+import { billRecurrences, bills, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
 import type { NewTransactionInput, WalletContext } from './context';
+import { installmentAmountFor, nextDebtDueDate } from './debts';
 import { createTransaction } from './transactions';
 
 /**
@@ -422,6 +423,45 @@ export async function markBillStatus(
       .update(bills)
       .set({ status: 'paid', paidTransactionId: created.id, paidAt, ...(accountId ? { accountId } : {}) })
       .where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
+
+    // Parcela de dívida (ver `dal/debts.ts`): a próxima tem valor RECALCULADO
+    // a partir do saldo devedor novo, nunca copiado da atual — é esse clamp
+    // ao saldo que faz o prazo encurtar/estender sozinho (modo `reduce_term`).
+    if (bill.debtId) {
+      const [debt] = await tx.select().from(debts).where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, bill.debtId))).limit(1);
+      if (debt) {
+        const paidRows = await tx
+          .select({ type: transactions.type, amountCents: transactions.amountCents })
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.walletId, ctx.walletId),
+              eq(transactions.categoryId, debt.categoryId),
+              sql`${transactions.deletedAt} is null`,
+            ),
+          );
+        const paid = paidRows.reduce(
+          (sum, r) => sum + (r.type === 'income' ? -r.amountCents : r.type === 'expense' ? r.amountCents : 0),
+          0,
+        );
+        const remaining = Math.max(0, debt.totalAmountCents - paid);
+        if (remaining <= 0) {
+          await tx.update(debts).set({ status: 'paid_off' }).where(eq(debts.id, debt.id));
+        } else {
+          const nextDue = nextDebtDueDate(bill.dueDate, debt.dueDay);
+          await tx.insert(bills).values({
+            walletId: ctx.walletId,
+            createdByUserId: bill.createdByUserId,
+            description: bill.description,
+            amountCents: installmentAmountFor(debt, nextDue, remaining),
+            dueDate: nextDue,
+            categoryId: bill.categoryId,
+            accountId: accountId ?? null,
+            debtId: debt.id,
+          });
+        }
+      }
+    }
 
     // Série sem fim (ver `createRecurringBill`): paga a atual, gera a próxima.
     if (bill.recurrenceId) {

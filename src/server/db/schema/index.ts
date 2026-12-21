@@ -10,6 +10,7 @@ export * from './apiKeys';
 export * from './importBatches';
 export * from './transactions';
 export * from './importRows';
+export * from './debts';
 export * from './bills';
 export * from './budgets';
 export * from './goals';

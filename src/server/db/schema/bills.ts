@@ -15,6 +15,7 @@ import {
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { users } from './auth';
 import { categories } from './categories';
+import { debts } from './debts';
 import { billStatus, recurringFrequency } from './enums';
 import { financialAccounts } from './financialAccounts';
 import { recurringRules } from './recurringRules';
@@ -73,6 +74,8 @@ export const bills = pgTable(
     recurringRuleId: uuid('recurring_rule_id'),
     /** Opcional: série de ocorrências criada via `recurrence` na API (ver `billRecurrences`). */
     recurrenceId: uuid('recurrence_id'),
+    /** Opcional: parcela mensal de uma dívida (ver `debts`) — próxima parcela gerada ao pagar tem valor recalculado, não copiado. */
+    debtId: uuid('debt_id'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
@@ -103,6 +106,11 @@ export const bills = pgTable(
       name: 'bills_recurrence_fk',
       columns: [t.walletId, t.recurrenceId],
       foreignColumns: [billRecurrences.walletId, billRecurrences.id],
+    }),
+    foreignKey({
+      name: 'bills_debt_fk',
+      columns: [t.walletId, t.debtId],
+      foreignColumns: [debts.walletId, debts.id],
     }),
     unique('bills_wallet_id_id_uq').on(t.walletId, t.id),
     // Consulta de pendências (o Kafas faz polling nisso).

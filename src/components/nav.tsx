@@ -12,6 +12,7 @@ import {
   Settings,
   Receipt,
   Target,
+  TrendingDown,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -42,6 +43,7 @@ const moreItems = [
   { href: "/categorias", label: "Categorias", icon: Tag },
   { href: "/orcamentos", label: "Orçamentos", icon: Wallet },
   { href: "/metas", label: "Metas", icon: Target },
+  { href: "/dividas", label: "Dívidas", icon: TrendingDown },
   { href: "/importar", label: "Importar extrato", icon: Upload },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;

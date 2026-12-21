@@ -64,6 +64,13 @@
       "when": 1797889169280,
       "tag": "0008_goals_monthly_amount",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797890753573,
+      "tag": "0009_debts",
+      "breakpoints": true
     }
   ]
 }
