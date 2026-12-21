@@ -112,7 +112,7 @@ export async function createRecurringRuleAction(
     };
   }
 
-  revalidatePath('/recorrentes');
+  revalidatePath('/lancamentos');
   return { status: 'ok' };
 }
 
@@ -149,7 +149,7 @@ export async function updateRecurringRuleAction(
     };
   }
 
-  revalidatePath('/recorrentes');
+  revalidatePath('/lancamentos');
   return { status: 'ok' };
 }
 
@@ -172,7 +172,7 @@ export async function deactivateRecurringRuleAction(
       message: error instanceof Error ? error.message : 'Não foi possível desativar a regra recorrente.',
     };
   }
-  revalidatePath('/recorrentes');
+  revalidatePath('/lancamentos');
   return { ok: true };
 }
 
@@ -195,6 +195,6 @@ export async function reactivateRecurringRuleAction(
       message: error instanceof Error ? error.message : 'Não foi possível reativar a regra recorrente.',
     };
   }
-  revalidatePath('/recorrentes');
+  revalidatePath('/lancamentos');
   return { ok: true };
 }

@@ -1,14 +1,11 @@
-import { Repeat } from "lucide-react";
-
 import { EditRecurringRuleDialog } from "@/components/forms/edit-recurring-rule-dialog";
 import { NewRecurringRuleDialog } from "@/components/forms/new-recurring-rule-dialog";
 import { ToggleRecurringRuleButton } from "@/components/forms/toggle-recurring-rule-button";
-import { PagePlaceholder } from "@/components/page-placeholder";
 import { Badge } from "@/components/ui/badge";
 import { formatBRL } from "@/lib/money";
+import { requireWalletContext } from "@/server/dal/context";
 import { listAccounts } from "@/server/dal/accounts";
 import { listCategoriesFlat } from "@/server/dal/categories";
-import { requireWalletContext } from "@/server/dal/context";
 import { listRecurringRules, type RecurringRuleView } from "@/server/dal/recurring";
 
 const FREQUENCY_LABELS: Record<RecurringRuleView["frequency"], string> = {
@@ -17,9 +14,12 @@ const FREQUENCY_LABELS: Record<RecurringRuleView["frequency"], string> = {
   yearly: "Anual",
 };
 
-export const instant = false;
-
-export default async function RecorrentesPage() {
+/**
+ * Seção "Recorrentes" embutida em /lancamentos (não precisa de tela própria —
+ * criar já é feito direto no formulário de lançamento com o toggle "Repetir";
+ * esta seção é só para ver/editar/pausar o que já existe).
+ */
+export async function RecurringRulesSection() {
   const ctx = await requireWalletContext();
   const [rules, accounts, expenseCategories, incomeCategories] = await Promise.all([
     listRecurringRules(ctx, { includeInactive: true }),
@@ -34,62 +34,42 @@ export default async function RecorrentesPage() {
     ...incomeCategories.map((c) => ({ id: c.id, name: c.name, kind: "income" as const })),
   ];
 
-  if (rules.length === 0) {
-    return (
-      <PagePlaceholder
-        icon={Repeat}
-        title="Recorrentes"
-        description="Nenhuma regra recorrente cadastrada ainda. Assinaturas, salário e outras contas que se repetem podem ser lançadas automaticamente."
-      >
-        <NewRecurringRuleDialog accounts={accountOptions} categories={categoryOptions} />
-      </PagePlaceholder>
-    );
-  }
-
   const activeRules = rules.filter((r) => r.active);
   const inactiveRules = rules.filter((r) => !r.active);
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">Recorrentes</h1>
+    <section className="space-y-3 border-t border-border pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">Recorrentes</h2>
         <NewRecurringRuleDialog accounts={accountOptions} categories={categoryOptions} />
       </div>
 
-      <div className="space-y-2">
-        <h2 className="text-sm font-medium text-muted-foreground">Ativas</h2>
-        {activeRules.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma regra ativa.</p>
-        ) : (
+      {rules.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Nenhuma regra recorrente ainda. Crie uma aqui ou marque “Repetir” ao lançar uma despesa/receita.
+        </p>
+      ) : (
+        <>
           <ul className="space-y-2">
             {activeRules.map((rule) => (
-              <RecurringRuleRow
-                key={rule.id}
-                rule={rule}
-                accounts={accountOptions}
-                categories={categoryOptions}
-              />
+              <RecurringRuleRow key={rule.id} rule={rule} accounts={accountOptions} categories={categoryOptions} />
             ))}
           </ul>
-        )}
-      </div>
-
-      {inactiveRules.length > 0 ? (
-        <div className="space-y-2">
-          <h2 className="text-sm font-medium text-muted-foreground">Inativas</h2>
-          <ul className="space-y-2">
-            {inactiveRules.map((rule) => (
-              <RecurringRuleRow
-                key={rule.id}
-                rule={rule}
-                accounts={accountOptions}
-                categories={categoryOptions}
-              />
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </div>
+          {inactiveRules.length > 0 ? (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">
+                Inativas ({inactiveRules.length})
+              </summary>
+              <ul className="mt-2 space-y-2">
+                {inactiveRules.map((rule) => (
+                  <RecurringRuleRow key={rule.id} rule={rule} accounts={accountOptions} categories={categoryOptions} />
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -102,7 +82,7 @@ function RecurringRuleRow({
   accounts: { id: string; name: string }[];
   categories: { id: string; name: string; kind: "expense" | "income" }[];
 }) {
-  const signClass = rule.type === "expense" ? "text-destructive" : "text-primary";
+  const signClass = rule.type === "expense" ? "text-destructive" : "text-income";
   return (
     <li className="space-y-2 rounded-xl border border-border bg-card p-3 text-sm">
       <div className="flex items-start justify-between gap-2">
@@ -110,8 +90,7 @@ function RecurringRuleRow({
           <p className="truncate font-medium">{rule.description}</p>
           <p className="text-xs text-muted-foreground">
             {rule.accountName}
-            {rule.categoryName ? ` · ${rule.categoryName}` : ""} ·{" "}
-            {FREQUENCY_LABELS[rule.frequency]}
+            {rule.categoryName ? ` · ${rule.categoryName}` : ""} · {FREQUENCY_LABELS[rule.frequency]}
             {rule.interval > 1 ? ` (a cada ${rule.interval})` : ""}
           </p>
           <p className="text-xs text-muted-foreground">

@@ -11,19 +11,27 @@ export function MonthSelector({
   label,
   basePath,
   testId,
+  buildHref,
 }: {
   month: string;
   label: string;
   basePath: string;
   testId?: string;
+  /** Para páginas com outros filtros na URL (ex. /lancamentos): monta o href preservando-os. */
+  buildHref?: (month: string) => string;
 }) {
+  const hrefFor = (delta: number) => {
+    const target = shiftMonth(month, delta);
+    return buildHref ? buildHref(target) : `${basePath}?mes=${target}`;
+  };
+
   return (
     <div
       data-testid={testId}
       className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-2 py-1.5"
     >
       <Link
-        href={`${basePath}?mes=${shiftMonth(month, -1)}`}
+        href={hrefFor(-1)}
         aria-label="Mês anterior"
         className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
@@ -31,7 +39,7 @@ export function MonthSelector({
       </Link>
       <span className="text-sm font-medium capitalize">{label}</span>
       <Link
-        href={`${basePath}?mes=${shiftMonth(month, 1)}`}
+        href={hrefFor(1)}
         aria-label="Próximo mês"
         className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >

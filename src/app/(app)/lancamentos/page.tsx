@@ -2,7 +2,9 @@ import { ListChecks } from 'lucide-react';
 import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
+import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { PagePlaceholder } from '@/components/page-placeholder';
+import { RecurringRulesSection } from '@/components/recurring-rules-section';
 import { formatBRL } from '@/lib/money';
 import { listAccounts } from '@/server/dal/accounts';
 import { listCategoriesFlat } from '@/server/dal/categories';
@@ -30,12 +32,6 @@ function currentMonthRange(monthParam?: string): { from: string; to: string; mon
   const lastDay = new Date(Date.UTC(year, mm, 0)).getUTCDate();
   const to = `${month}-${String(lastDay).padStart(2, '0')}`;
   return { from, to, month };
-}
-
-function shiftMonth(month: string, delta: number): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1 + delta, 1));
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 export const instant = false;
@@ -81,13 +77,16 @@ export default async function LancamentosPage({
 
   if (total === 0 && !hasAnyFilter) {
     return (
-      <PagePlaceholder
-        icon={ListChecks}
-        title="Lançamentos"
-        description="Nenhum lançamento neste mês ainda."
-      >
-        <Button size="sm" render={<Link href="/lancamentos/novo">Novo lançamento</Link>} />
-      </PagePlaceholder>
+      <div className="space-y-4">
+        <PagePlaceholder
+          icon={ListChecks}
+          title="Lançamentos"
+          description="Nenhum lançamento neste mês ainda."
+        >
+          <Button size="sm" render={<Link href="/lancamentos/novo">Novo lançamento</Link>} />
+        </PagePlaceholder>
+        <RecurringRulesSection />
+      </div>
     );
   }
 
@@ -98,21 +97,13 @@ export default async function LancamentosPage({
         <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-sm">
-        <Link
-          href={`/lancamentos?${buildQuery(sp, { mes: shiftMonth(month, -1), pagina: '1' })}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          ← Mês anterior
-        </Link>
-        <span className="font-medium">{formatMonthLabel(month)}</span>
-        <Link
-          href={`/lancamentos?${buildQuery(sp, { mes: shiftMonth(month, 1), pagina: '1' })}`}
-          className="rounded-lg border border-border px-2 py-1 hover:bg-muted"
-        >
-          Próximo mês →
-        </Link>
-      </div>
+      <MonthSelector
+        testId="lancamentos-month-selector"
+        month={month}
+        label={formatMonthLabel(month)}
+        basePath="/lancamentos"
+        buildHref={(m) => `/lancamentos?${buildQuery(sp, { mes: m, pagina: '1' })}`}
+      />
 
       <form method="get" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <input type="hidden" name="mes" value={month} />
@@ -230,6 +221,8 @@ export default async function LancamentosPage({
           </Link>
         </div>
       ) : null}
+
+      <RecurringRulesSection />
     </div>
   );
 }
@@ -247,14 +240,4 @@ function buildQuery(
     else params.delete(key);
   }
   return params.toString();
-}
-
-function formatMonthLabel(month: string): string {
-  const [year, mm] = month.split('-').map(Number) as [number, number];
-  const date = new Date(Date.UTC(year, mm - 1, 1));
-  return new Intl.DateTimeFormat('pt-BR', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
 }

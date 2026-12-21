@@ -8,7 +8,6 @@ import {
   Wallet,
   Landmark,
   Tag,
-  Repeat,
   Upload,
   Settings,
   Receipt,
@@ -41,7 +40,6 @@ const secondaryItems = [
 const moreItems = [
   { href: "/contas", label: "Contas e cartões", icon: Landmark },
   { href: "/categorias", label: "Categorias", icon: Tag },
-  { href: "/recorrentes", label: "Recorrentes", icon: Repeat },
   { href: "/orcamentos", label: "Orçamentos", icon: Wallet },
   { href: "/metas", label: "Metas", icon: Target },
   { href: "/importar", label: "Importar extrato", icon: Upload },
