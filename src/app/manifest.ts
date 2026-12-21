@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Finanças — pessoal e familiar",
-    short_name: "Finanças",
+    name: "Mofin — finanças pessoal e familiar",
+    short_name: "Mofin",
     description:
       "Contas, lançamentos, orçamentos e recorrentes da família em um só lugar.",
     start_url: "/dashboard",

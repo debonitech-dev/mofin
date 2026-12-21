@@ -19,8 +19,8 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Finanças",
-    template: "%s · Finanças",
+    default: "Mofin",
+    template: "%s · Mofin",
   },
   description:
     "Finanças pessoais e familiares: contas, lançamentos, orçamentos e recorrentes em um só lugar.",
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Finanças",
+    title: "Mofin",
   },
 };
 

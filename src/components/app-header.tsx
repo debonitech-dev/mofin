@@ -1,9 +1,10 @@
-import { Landmark } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { TopTabs } from "@/components/nav";
+import logo from "../../public/brand/mofin-logo.png";
 
 /**
  * Cabeçalho fixo do app autenticado: marca + nome da carteira (mock até
@@ -15,10 +16,8 @@ export function AppHeader({ walletName }: { walletName: string }) {
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4">
         <Link href="/dashboard" className="flex shrink-0 items-center gap-2 font-heading font-extrabold tracking-tight">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Landmark className="size-4" aria-hidden="true" />
-          </span>
-          <span className="hidden sm:inline">Finanças</span>
+          <Image src={logo} alt="" className="size-7 rounded-lg" priority />
+          <span className="hidden sm:inline">Mofin</span>
         </Link>
 
         <span className="truncate text-sm text-muted-foreground">{walletName}</span>
