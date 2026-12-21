@@ -46,13 +46,18 @@ export function getStaticSecurityHeaders(): HttpHeader[] {
  * - `default-src 'self'`
  * - `img-src 'self' data: https://lh3.googleusercontent.com` (avatar do Google)
  * - `frame-ancestors 'none'`
- * - scripts/estilos liberados só com o nonce da requisição
+ * - scripts liberados só com o nonce da requisição
+ * - `style-src` usa `'unsafe-inline'`: o nonce de CSP não cobre o atributo
+ *   `style="..."` (só `<style>`/`<link>`), que é como a UI (Base UI /
+ *   Floating UI) posiciona popovers/diálogos dinamicamente. Dar nonce a
+ *   `style-src` nunca teria funcionado para esse caso — manter o nonce lá
+ *   só bloqueava esses estilos sem ganho real de segurança.
  */
 export function buildCspHeaderValue(nonce: string, isDev: boolean): string {
   const header = `
     default-src 'self';
     script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''};
-    style-src 'self' ${isDev ? "'unsafe-inline'" : `'nonce-${nonce}'`};
+    style-src 'self' 'unsafe-inline';
     img-src 'self' data: https://lh3.googleusercontent.com;
     font-src 'self';
     connect-src 'self';

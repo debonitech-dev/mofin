@@ -27,14 +27,14 @@ describe('buildCspHeaderValue', () => {
     expect(csp).toContain('https://lh3.googleusercontent.com');
   });
 
-  it('usa o nonce em script-src e style-src em produção', () => {
+  it('usa o nonce em script-src em produção (style-src usa unsafe-inline: ver nota em headers.ts)', () => {
     const csp = buildCspHeaderValue('abc123', false);
-    expect(csp).toContain("'nonce-abc123'");
-    expect(csp).not.toContain("'unsafe-inline'");
+    expect(csp).toContain("script-src 'self' 'nonce-abc123' 'strict-dynamic'");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
     expect(csp).not.toContain("'unsafe-eval'");
   });
 
-  it('em dev permite unsafe-eval (React) e não força nonce no style-src', () => {
+  it('em dev permite unsafe-eval (React) e style-src continua unsafe-inline', () => {
     const csp = buildCspHeaderValue('xyz789', true);
     expect(csp).toContain("'unsafe-eval'");
     expect(csp).toContain("style-src 'self' 'unsafe-inline'");

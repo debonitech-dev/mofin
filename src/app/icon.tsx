@@ -24,8 +24,12 @@ export function generateImageMetadata() {
  * `maskable` dá uma margem de respiro extra para o Android recortar com
  * segurança (área segura ~80% do canvas).
  */
-export default function Icon({ id }: { id: string }) {
-  const spec = ICONS[id] ?? ICONS.favicon!;
+export default async function Icon({ id }: { id: Promise<string> }) {
+  // `id` vem como Promise (ver docs do Next.js sobre `generateImageMetadata`)
+  // — tratá-lo como string direta sempre falhava o lookup abaixo e caía no
+  // favicon de 32px para todo ícone, inclusive os de 192/512 do manifest.
+  const resolvedId = await id;
+  const spec = ICONS[resolvedId] ?? ICONS.favicon!;
   const { size, maskable } = spec;
   const pad = maskable ? size * 0.18 : size * 0.12;
 
