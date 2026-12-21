@@ -20,7 +20,6 @@ const createSchema = z.object({
   name: z.string().trim().min(1, 'Dê um nome à meta.').max(60, 'Nome muito longo.'),
   kind: z.enum(GOAL_KINDS),
   target: z.string().trim().min(1, 'Informe o valor-alvo.'),
-  accountId: z.uuid('Selecione uma conta.'),
   targetDate: z
     .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')])
     .optional()
@@ -46,7 +45,6 @@ export async function createGoalAction(_prev: GoalFormState, formData: FormData)
     name: formData.get('name'),
     kind: formData.get('kind'),
     target: formData.get('target'),
-    accountId: formData.get('accountId'),
     targetDate: formData.get('targetDate') ?? '',
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
@@ -61,13 +59,13 @@ export async function createGoalAction(_prev: GoalFormState, formData: FormData)
       name: parsed.data.name,
       kind: parsed.data.kind,
       targetAmountCents,
-      accountId: parsed.data.accountId,
       targetDate: parsed.data.targetDate,
     });
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : 'Não foi possível criar a meta.' };
   }
   revalidatePath('/metas');
+  revalidatePath('/contas-a-pagar');
   return { status: 'ok' };
 }
 
@@ -98,6 +96,7 @@ export async function updateGoalAction(_prev: GoalFormState, formData: FormData)
     return { status: 'error', message: error instanceof Error ? error.message : 'Não foi possível editar a meta.' };
   }
   revalidatePath('/metas');
+  revalidatePath('/contas-a-pagar');
   return { status: 'ok' };
 }
 
@@ -111,4 +110,5 @@ export async function archiveGoalAction(formData: FormData): Promise<void> {
     // Já arquivada ou não encontrada — nada a fazer, revalida de qualquer forma.
   }
   revalidatePath('/metas');
+  revalidatePath('/contas-a-pagar');
 }

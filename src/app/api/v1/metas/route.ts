@@ -10,7 +10,7 @@ export const GET = apiRoute('v1.metas.list', 'goals:read', async (_request, auth
   return apiSuccess({ data: goals.map(serializeGoal), count: goals.length });
 });
 
-/** POST /api/v1/metas (escopo goals:write) — cria uma meta vinculada a uma conta. */
+/** POST /api/v1/metas (escopo goals:write) — cria a meta e sua categoria dedicada. */
 export const POST = apiRoute('v1.metas.create', 'goals:write', async (request, auth) => {
   const read = await readJsonBody(request, MAX_BODY_BYTES);
   if (!read.ok) return read.response;
@@ -27,7 +27,6 @@ export const POST = apiRoute('v1.metas.create', 'goals:write', async (request, a
       name: body.name,
       kind: body.kind,
       targetAmountCents,
-      accountId: body.account_id,
       targetDate: body.target_date ?? null,
     });
     const goal = await getGoal(auth.ctx, created.id);

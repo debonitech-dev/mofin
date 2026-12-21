@@ -13,18 +13,18 @@ export default function AppleIcon() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#17b88f",
+          background: "#1b2340",
         }}
       >
         <span
           style={{
-            fontSize: size.width * 0.56,
+            fontSize: size.width * 0.58,
             fontWeight: 800,
-            color: "#0d2b24",
+            color: "#a855f7",
             lineHeight: 1,
           }}
         >
-          F
+          M
         </span>
       </div>
     ),

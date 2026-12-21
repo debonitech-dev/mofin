@@ -14,7 +14,7 @@ export const GET = apiRoute<{ id: string }>('v1.metas.get', 'goals:read', async 
   return apiSuccess({ goal: serializeGoal(goal) });
 });
 
-/** PATCH /api/v1/metas/{id} (escopo goals:write) — conta vinculada não muda; crie outra meta para isso. */
+/** PATCH /api/v1/metas/{id} (escopo goals:write) — categoria dedicada não muda; mudar valor-alvo/prazo recalcula o aporte mensal. */
 export const PATCH = apiRoute<{ id: string }>('v1.metas.update', 'goals:write', async (request, auth, params) => {
   const idParsed = idParamSchema.safeParse(params);
   if (!idParsed.success) return apiNotFound();

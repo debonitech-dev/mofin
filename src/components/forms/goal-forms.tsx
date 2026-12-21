@@ -15,6 +15,14 @@ const KIND_OPTIONS = [
   { value: "other", label: "Outra" },
 ] as const;
 
+const KIND_LABEL: Record<string, string> = Object.fromEntries(KIND_OPTIONS.map((k) => [k.value, k.label]));
+
+const currencyFormatter = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+function formatCents(cents: number): string {
+  return currencyFormatter.format(cents / 100);
+}
+
 function FormMessage({ state }: { state: GoalFormState }) {
   if (state.status === "error") {
     return (
@@ -26,7 +34,7 @@ function FormMessage({ state }: { state: GoalFormState }) {
   return null;
 }
 
-export function NewGoalForm({ accountOptions }: { accountOptions: { id: string; name: string }[] }) {
+export function NewGoalForm() {
   const [state, action, pending] = useActionState<GoalFormState, FormData>(createGoalAction, { status: "idle" });
 
   return (
@@ -57,29 +65,19 @@ export function NewGoalForm({ accountOptions }: { accountOptions: { id: string; 
         <input id="goal-target" name="target" required placeholder="R$ 0,00" className={inputClass} />
       </div>
       <div>
-        <label htmlFor="goal-account" className="block text-sm font-medium">
-          Conta que mede o progresso
-        </label>
-        <select id="goal-account" name="accountId" required defaultValue="" className={inputClass}>
-          <option value="" disabled>
-            Selecione uma conta
-          </option>
-          {accountOptions.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-muted-foreground">
-          O progresso da meta acompanha o saldo dessa conta — dedique uma conta só para ela, se puder.
-        </p>
-      </div>
-      <div>
         <label htmlFor="goal-target-date" className="block text-sm font-medium">
           Prazo (opcional)
         </label>
         <input id="goal-target-date" name="targetDate" type="date" className={inputClass} />
+        <p className="mt-1 text-xs text-muted-foreground">
+          Com prazo, criamos uma conta a pagar mensal em “Contas a pagar” lembrando o valor do aporte — pagá-la já
+          lança o valor na categoria da meta.
+        </p>
       </div>
+      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+        Criamos uma categoria dedicada para esta meta. O progresso acompanha os lançamentos (receita e despesa) que
+        você fizer nela em <strong>Lançamentos</strong> — nada é alocado automaticamente ao criar a meta.
+      </p>
       <FormMessage state={state} />
       <Button type="submit" size="lg" className="w-full" disabled={pending}>
         {pending ? "Criando…" : "Criar meta"}
@@ -142,6 +140,9 @@ export function EditGoalForm({
           defaultValue={goal.targetDate ?? ""}
           className={inputClass}
         />
+        <p className="mt-1 text-xs text-muted-foreground">
+          Mudar o valor-alvo ou o prazo recalcula o aporte mensal da conta a pagar.
+        </p>
       </div>
       <FormMessage state={state} />
       <div className="flex gap-2">
@@ -156,8 +157,6 @@ export function EditGoalForm({
   );
 }
 
-const KIND_LABEL: Record<string, string> = Object.fromEntries(KIND_OPTIONS.map((k) => [k.value, k.label]));
-
 export function GoalItem({
   goal,
 }: {
@@ -167,9 +166,10 @@ export function GoalItem({
     kind: string;
     targetAmountCents: number;
     targetDate: string | null;
-    accountName: string;
+    categoryName: string;
     currentAmountCents: number;
     progressPct: number;
+    monthlyContributionCents: number | null;
   };
 }) {
   const [editing, setEditing] = useState(false);
@@ -180,7 +180,7 @@ export function GoalItem({
         <div className="min-w-0">
           <p className="truncate font-medium">{goal.name}</p>
           <p className="text-xs text-muted-foreground">
-            {KIND_LABEL[goal.kind] ?? goal.kind} · conta: {goal.accountName}
+            {KIND_LABEL[goal.kind] ?? goal.kind} · categoria: {goal.categoryName}
             {goal.targetDate ? ` · prazo ${goal.targetDate.slice(0, 10)}` : ""}
           </p>
         </div>
@@ -200,9 +200,13 @@ export function GoalItem({
         <div className="h-full rounded-full bg-primary" style={{ width: `${goal.progressPct}%` }} />
       </div>
       <p className="text-xs text-muted-foreground">
-        {(goal.currentAmountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} de{" "}
-        {(goal.targetAmountCents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} ({goal.progressPct}%)
+        {formatCents(goal.currentAmountCents)} de {formatCents(goal.targetAmountCents)} ({goal.progressPct}%)
       </p>
+      {goal.monthlyContributionCents !== null ? (
+        <p className="text-xs text-muted-foreground">
+          Aporte mensal em “Contas a pagar”: {formatCents(goal.monthlyContributionCents)}
+        </p>
+      ) : null}
       {editing ? (
         <EditGoalForm
           goal={{ id: goal.id, name: goal.name, kind: goal.kind, targetAmountCents: goal.targetAmountCents, targetDate: goal.targetDate }}

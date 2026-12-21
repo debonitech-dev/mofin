@@ -3,7 +3,6 @@ import type { Metadata } from "next";
 
 import { GoalItem, NewGoalForm } from "@/components/forms/goal-forms";
 import { PagePlaceholder } from "@/components/page-placeholder";
-import { listAccounts } from "@/server/dal/accounts";
 import { requireWalletContext } from "@/server/dal/context";
 import { listGoals } from "@/server/dal/goals";
 
@@ -12,17 +11,16 @@ export const instant = false;
 
 export default async function MetasPage() {
   const ctx = await requireWalletContext();
-  const [goals, accounts] = await Promise.all([listGoals(ctx), listAccounts(ctx)]);
-  const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
+  const goals = await listGoals(ctx);
 
   if (goals.length === 0) {
     return (
       <PagePlaceholder
         icon={Target}
         title="Metas"
-        description="Nenhuma meta cadastrada ainda. Crie uma meta de viagem, poupança ou para quitar uma dívida e acompanhe o progresso pela conta vinculada."
+        description="Nenhuma meta cadastrada ainda. Crie uma meta de viagem, poupança ou para quitar uma dívida. Os aportes são lançamentos normais na categoria dela, feitos em Lançamentos."
       >
-        <NewGoalForm accountOptions={accountOptions} />
+        <NewGoalForm />
       </PagePlaceholder>
     );
   }
@@ -43,16 +41,17 @@ export default async function MetasPage() {
                 kind: g.kind,
                 targetAmountCents: g.targetAmountCents,
                 targetDate: g.targetDate,
-                accountName: g.accountName,
+                categoryName: g.categoryName,
                 currentAmountCents: g.currentAmountCents,
                 progressPct: g.progressPct,
+                monthlyContributionCents: g.monthlyContributionCents,
               }}
             />
           ))}
         </ul>
       </section>
 
-      <NewGoalForm accountOptions={accountOptions} />
+      <NewGoalForm />
     </div>
   );
 }

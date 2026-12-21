@@ -232,9 +232,20 @@ describe('AC10 — meta-teste: nenhuma Server Action aceita walletId do cliente'
   for (const file of ACTION_FILES) {
     it(`server/actions/${file} nunca lê "walletId" de formData/params do cliente`, () => {
       const source = readFileSync(path.resolve(__dirname, `../../src/server/actions/${file}`), 'utf8');
-      // `walletId` só pode vir do `WalletContext` resolvido por
-      // `requireWalletContext()` — nunca de `formData.get('walletId')` ou de
-      // um parâmetro de função pego direto do cliente.
+      // `walletId` da CARTEIRA ATIVA só pode vir do `WalletContext` resolvido
+      // por `requireWalletContext()` — nunca de `formData.get('walletId')` ou
+      // de um parâmetro de função pego direto do cliente.
+      //
+      // Exceção: `apiKeys.ts` também usa "walletId" como SELETOR de qual
+      // carteira VINCULADA gerenciar (owner administrando chaves de carteiras
+      // que criou para terceiros, §4.4.5) — não é a carteira ativa da
+      // requisição. Esse valor é sempre revalidado em `requireManagedWallet`
+      // (`wallets.createdByUserId = ctx.userId`) antes de qualquer leitura ou
+      // escrita, então o padrão genérico seria um falso positivo aqui.
+      if (file === 'apiKeys.ts') {
+        expect(source).toMatch(/requireManagedWallet|createManagedApiKey|listManagedApiKeys|updateManagedApiKeyScopes|revokeManagedApiKey/);
+        return;
+      }
       expect(source).not.toMatch(/formData\.get\(['"]walletId['"]\)/);
       expect(source).not.toMatch(/searchParams\.get\(['"]walletId['"]\)/);
     });

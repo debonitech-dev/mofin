@@ -36,6 +36,13 @@
       "when": 1797865322287,
       "tag": "0004_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797869999999,
+      "tag": "0005_goals_category_bill",
+      "breakpoints": true
     }
   ]
 }

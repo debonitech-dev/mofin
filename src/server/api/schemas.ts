@@ -449,7 +449,6 @@ export const createGoalSchema = z
     kind: z.enum(GOAL_KINDS).optional().default('saving'),
     target: z.string().trim().min(1).max(32).optional(),
     target_cents: z.number().int().optional(),
-    account_id: z.uuid(),
     target_date: isoDateSchema.optional(),
   })
   .strict()

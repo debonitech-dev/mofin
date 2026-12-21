@@ -20,9 +20,11 @@ export function generateImageMetadata() {
 }
 
 /**
- * Ícone "L" (de "Lar"/ledger) gerado em código — sem binários no repo.
+ * Ícone "M" (Mofin) gerado em código — sem binários no repo.
  * `maskable` dá uma margem de respiro extra para o Android recortar com
- * segurança (área segura ~80% do canvas).
+ * segurança (área segura ~80% do canvas); o desenho fica nela, com o
+ * fundo navy preenchendo o quadrado todo (sem cantos arredondados nem
+ * borda), como pedido para ícones maskable.
  */
 export default async function Icon({ id }: { id: Promise<string> }) {
   // `id` vem como Promise (ver docs do Next.js sobre `generateImageMetadata`)
@@ -31,7 +33,7 @@ export default async function Icon({ id }: { id: Promise<string> }) {
   const resolvedId = await id;
   const spec = ICONS[resolvedId] ?? ICONS.favicon!;
   const { size, maskable } = spec;
-  const pad = maskable ? size * 0.18 : size * 0.12;
+  const pad = maskable ? size * 0.1 : size * 0.14;
 
   return new ImageResponse(
     (
@@ -42,31 +44,24 @@ export default async function Icon({ id }: { id: Promise<string> }) {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#0d2b24",
+          background: "#1b2340",
         }}
       >
-        <div
+        <span
           style={{
+            display: "flex",
             width: size - pad * 2,
             height: size - pad * 2,
-            display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: size * 0.22,
-            background: "#17b88f",
+            fontSize: (size - pad * 2) * 0.82,
+            fontWeight: 800,
+            color: "#a855f7",
+            lineHeight: 1,
           }}
         >
-          <span
-            style={{
-              fontSize: size * 0.52,
-              fontWeight: 800,
-              color: "#0d2b24",
-              lineHeight: 1,
-            }}
-          >
-            F
-          </span>
-        </div>
+          M
+        </span>
       </div>
     ),
     { width: size, height: size }

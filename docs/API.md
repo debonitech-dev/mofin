@@ -9,6 +9,8 @@ Esta é a única API externa do app. Ela é consumida por servidor-a-servidor (o
 
 Nos exemplos, `$FIN_API_KEY` é um placeholder. Nunca use uma chave real em documentação, chat ou log.
 
+Para o padrão de relatórios periódicos (diário/semanal/mensal) que o assistente envia ao usuário a partir desta API, ver [docs/RELATORIOS-ASSISTENTE.md](./RELATORIOS-ASSISTENTE.md).
+
 ```bash
 export FIN_API_KEY="<sua-chave>"   # valor fictício no exemplo
 ```
@@ -527,17 +529,17 @@ Escopo: `recurring:write`. Edita qualquer campo da regra e/ou ativa/desativa com
 
 ### GET /api/v1/metas
 
-Escopo: `goals:read`. Lista metas ativas (viagem, poupança, quitar dívida) com progresso calculado. O progresso nunca é um contador à parte: é sempre o saldo atual da conta vinculada à meta. Resposta `200`: `{ "data": [ { "id", "name", "kind", "target": { "amount_cents", "amount" }, "current": { "amount_cents", "amount" }, "progress_pct", "target_date", "account": { "id", "name" }, "archived_at" } ], "count": 1 }`. `kind` ∈ `saving`, `travel`, `debt`, `other`.
+Escopo: `goals:read`. Lista metas ativas (viagem, poupança, quitar dívida) com progresso calculado. O progresso nunca é um saldo de conta: é sempre a soma dos lançamentos (receita e despesa) feitos em `/lancamentos` na categoria dedicada da meta — criar a meta não aloca nada automaticamente. Resposta `200`: `{ "data": [ { "id", "name", "kind", "target": { "amount_cents", "amount" }, "current": { "amount_cents", "amount" }, "progress_pct", "target_date", "category": { "id", "name" }, "monthly_contribution": { "amount_cents", "amount" } | null, "archived_at" } ], "count": 1 }`. `kind` ∈ `saving`, `travel`, `debt`, `other`. `monthly_contribution` é o valor da próxima parcela em `/api/v1/bills`, quando a meta tem `target_date`.
 
 ### POST /api/v1/metas
 
 Escopo: `goals:write`.
 
 ```json
-{ "name": "Viagem para a praia", "kind": "travel", "target": "5000.00", "account_id": "…", "target_date": "2027-01-15" }
+{ "name": "Viagem para a praia", "kind": "travel", "target": "5000.00", "target_date": "2027-01-15" }
 ```
 
-`account_id` é a conta cujo saldo vai medir o progresso — dedique uma conta só para a meta, se possível. `target_date` é opcional. Resposta `201`: `{ "goal": { … } }`.
+Cria a meta e uma categoria de despesa dedicada a ela (visível em `/lancamentos` normalmente). `target_date` é opcional; quando informado, também cria uma conta a pagar mensal (ver `/api/v1/bills`) com o aporte necessário para cumprir o prazo — pagar essa conta lança o valor na categoria da meta. Resposta `201`: `{ "goal": { … } }`.
 
 ### GET /api/v1/metas/{id}
 
@@ -545,11 +547,11 @@ Escopo: `goals:read`. Resposta `200`: `{ "goal": { … } }`. ID inválido/de out
 
 ### PATCH /api/v1/metas/{id}
 
-Escopo: `goals:write`. Edita `name`, `kind`, `target`/`target_cents` e `target_date` — a conta vinculada não muda (crie outra meta para isso).
+Escopo: `goals:write`. Edita `name`, `kind`, `target`/`target_cents` e `target_date` — a categoria dedicada não muda. Mudar o valor-alvo ou o prazo recalcula o aporte mensal da conta a pagar (cria, atualiza ou cancela a série, conforme o caso).
 
 ### DELETE /api/v1/metas/{id}
 
-Escopo: `goals:write`. Arquivamento soft — a conta e o histórico de lançamentos continuam intactos. Já arquivada ⇒ `409 already_archived`.
+Escopo: `goals:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a conta a pagar pendente da série é cancelada. Já arquivada ⇒ `409 already_archived`.
 
 ---
 

@@ -1,33 +1,41 @@
 import 'server-only';
-import { and, asc, eq, isNull } from 'drizzle-orm';
-import { financialAccounts, goals } from '@/server/db/schema';
-import { getAccount } from './accounts';
+import { differenceInCalendarMonths, format, parseISO } from 'date-fns';
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { addToIsoDate } from '@/server/api/schemas';
+import { todayInTz } from '@/lib/dates';
+import { bills, categories, goals, transactions } from '@/server/db/schema';
+import { normalizeCategoryName } from '@/server/db/seed/categories';
+import { cancelBillSeries, createRecurringBill, updateBill } from './bills';
 import type { WalletContext } from './context';
 
 /**
  * CRUD de metas financeiras (viagem, poupança, quitar dívida — §metas).
- * Progresso = saldo calculado da conta vinculada (ver `dal/accounts.ts`),
- * nunca um contador próprio — evita duas fontes de verdade para "quanto já
- * guardei".
+ *
+ * Progresso = soma dos lançamentos (despesa − receita) de `categoryId`, a
+ * categoria dedicada da meta — os aportes são lançamentos NORMAIS feitos em
+ * `/lancamentos`, nunca algo só "alocado" na tela de metas. Com prazo, uma
+ * série de conta a pagar mensal (`dal/bills.ts`) lembra o valor do aporte;
+ * pagá-la cria o lançamento real na categoria da meta.
  */
 
 export type Goal = typeof goals.$inferSelect;
 export type GoalKind = Goal['kind'];
 
 export interface GoalWithProgress extends Goal {
-  accountName: string;
-  /** Saldo atual da conta vinculada (pode ser negativo, ex.: dívida ainda não quitada). */
+  categoryName: string;
+  /** Soma dos lançamentos (despesa − receita) na categoria da meta. */
   currentAmountCents: number;
   /** `min(100, round(currentAmountCents / targetAmountCents * 100))`, nunca negativo. */
   progressPct: number;
+  /** Valor da próxima conta a pagar do aporte mensal, se a meta tem prazo e a série está ativa. */
+  monthlyContributionCents: number | null;
 }
 
 export interface NewGoalInput {
   name: string;
   kind: GoalKind;
   targetAmountCents: number;
-  accountId: string;
-  /** `YYYY-MM-DD`, opcional. */
+  /** `YYYY-MM-DD`, opcional. Sem ela, a meta não gera conta a pagar — só acompanha os lançamentos da categoria. */
   targetDate?: string | null;
 }
 
@@ -38,9 +46,123 @@ export interface GoalPatch {
   targetDate?: string | null;
 }
 
-function withProgress(goal: Goal, accountName: string, currentAmountCents: number): GoalWithProgress {
+function validateName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0 || trimmed.length > 60) throw new Error('Nome inválido.');
+  return trimmed;
+}
+
+function monthsUntil(targetDate: string): number {
+  const months = differenceInCalendarMonths(parseISO(targetDate), todayInTz());
+  return Math.max(1, months);
+}
+
+/** Aporte mensal necessário para zerar `remainingCents` até `targetDate` (mínimo 1 centavo). */
+function monthlyContribution(remainingCents: number, targetDate: string): number {
+  return Math.max(1, Math.ceil(remainingCents / monthsUntil(targetDate)));
+}
+
+function firstDueDate(): string {
+  return addToIsoDate(format(todayInTz(), 'yyyy-MM-dd'), { months: 1 });
+}
+
+// ---------------------------------------------------------------------------
+// Categoria dedicada da meta (despesa, sistema — não aparece para arquivar
+// nem renomear na tela de categorias, mas aparece normal no formulário de
+// lançamento).
+// ---------------------------------------------------------------------------
+
+async function ensureMetasParentCategory(ctx: WalletContext): Promise<string> {
+  const normalized = normalizeCategoryName('Metas');
+  const [existing] = await ctx.db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.kind, 'expense'), eq(categories.nameNormalized, normalized)))
+    .limit(1);
+  if (existing) return existing.id;
+
+  const [row] = await ctx.db
+    .insert(categories)
+    .values({ walletId: ctx.walletId, name: 'Metas', nameNormalized: normalized, kind: 'expense', isSystem: true })
+    .returning({ id: categories.id });
+  return row!.id;
+}
+
+async function createGoalCategory(ctx: WalletContext, goalName: string): Promise<string> {
+  const parentId = await ensureMetasParentCategory(ctx);
+
+  let name = goalName;
+  let normalized = normalizeCategoryName(name);
+  for (let suffix = 2; ; suffix += 1) {
+    const [duplicate] = await ctx.db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.kind, 'expense'), eq(categories.nameNormalized, normalized)))
+      .limit(1);
+    if (!duplicate) break;
+    name = `${goalName} (${suffix})`;
+    normalized = normalizeCategoryName(name);
+  }
+
+  const [row] = await ctx.db
+    .insert(categories)
+    .values({ walletId: ctx.walletId, name, nameNormalized: normalized, kind: 'expense', parentId, isSystem: true })
+    .returning({ id: categories.id });
+  return row!.id;
+}
+
+// ---------------------------------------------------------------------------
+// Progresso e consulta
+// ---------------------------------------------------------------------------
+
+/** Soma (despesa − receita) por categoria, para as categorias de metas informadas. */
+async function sumProgressByCategory(ctx: WalletContext, categoryIds: string[]): Promise<Map<string, number>> {
+  const sums = new Map<string, number>();
+  if (categoryIds.length === 0) return sums;
+
+  const rows = await ctx.db
+    .select({ categoryId: transactions.categoryId, type: transactions.type, amountCents: transactions.amountCents })
+    .from(transactions)
+    .where(
+      and(eq(transactions.walletId, ctx.walletId), isNull(transactions.deletedAt), inArray(transactions.categoryId, categoryIds)),
+    );
+  for (const r of rows) {
+    if (!r.categoryId) continue;
+    const delta = r.type === 'income' ? -r.amountCents : r.type === 'expense' ? r.amountCents : 0;
+    sums.set(r.categoryId, (sums.get(r.categoryId) ?? 0) + delta);
+  }
+  return sums;
+}
+
+/** Valor da conta pendente de cada série de aporte mensal informada. */
+async function pendingBillAmounts(ctx: WalletContext, recurrenceIds: string[]): Promise<Map<string, number>> {
+  const amounts = new Map<string, number>();
+  if (recurrenceIds.length === 0) return amounts;
+
+  const rows = await ctx.db
+    .select({ recurrenceId: bills.recurrenceId, amountCents: bills.amountCents })
+    .from(bills)
+    .where(and(eq(bills.walletId, ctx.walletId), eq(bills.status, 'pending'), inArray(bills.recurrenceId, recurrenceIds)));
+  for (const r of rows) {
+    if (r.recurrenceId) amounts.set(r.recurrenceId, r.amountCents);
+  }
+  return amounts;
+}
+
+function withProgress(
+  goal: Goal,
+  categoryName: string,
+  currentAmountCents: number,
+  monthlyContributionCents: number | null,
+): GoalWithProgress {
   const ratio = goal.targetAmountCents > 0 ? (currentAmountCents / goal.targetAmountCents) * 100 : 0;
-  return { ...goal, accountName, currentAmountCents, progressPct: Math.max(0, Math.min(100, Math.round(ratio))) };
+  return {
+    ...goal,
+    categoryName,
+    currentAmountCents,
+    progressPct: Math.max(0, Math.min(100, Math.round(ratio))),
+    monthlyContributionCents,
+  };
 }
 
 /** Lista metas da carteira (ativas por padrão) com progresso calculado. */
@@ -53,81 +175,177 @@ export async function listGoals(
     : and(eq(goals.walletId, ctx.walletId), isNull(goals.archivedAt));
 
   const rows = await ctx.db
-    .select({ goal: goals, accountName: financialAccounts.name })
+    .select({ goal: goals, categoryName: categories.name })
     .from(goals)
-    .innerJoin(financialAccounts, eq(financialAccounts.id, goals.accountId))
+    .innerJoin(categories, eq(categories.id, goals.categoryId))
     .where(where)
     .orderBy(asc(goals.name));
   if (rows.length === 0) return [];
 
-  const accounts = await Promise.all(rows.map((r) => getAccount(ctx, r.goal.accountId)));
-  return rows.map((r, i) => withProgress(r.goal, r.accountName, accounts[i]?.balanceCents ?? 0));
+  const [sums, monthly] = await Promise.all([
+    sumProgressByCategory(
+      ctx,
+      rows.map((r) => r.goal.categoryId),
+    ),
+    pendingBillAmounts(
+      ctx,
+      rows.map((r) => r.goal.billRecurrenceId).filter((id): id is string => id !== null),
+    ),
+  ]);
+
+  return rows.map((r) =>
+    withProgress(
+      r.goal,
+      r.categoryName,
+      sums.get(r.goal.categoryId) ?? 0,
+      r.goal.billRecurrenceId ? (monthly.get(r.goal.billRecurrenceId) ?? null) : null,
+    ),
+  );
 }
 
 export async function getGoal(ctx: WalletContext, goalId: string): Promise<GoalWithProgress | null> {
   const [row] = await ctx.db
-    .select({ goal: goals, accountName: financialAccounts.name })
+    .select({ goal: goals, categoryName: categories.name })
     .from(goals)
-    .innerJoin(financialAccounts, eq(financialAccounts.id, goals.accountId))
+    .innerJoin(categories, eq(categories.id, goals.categoryId))
     .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)))
     .limit(1);
   if (!row) return null;
 
-  const account = await getAccount(ctx, row.goal.accountId);
-  return withProgress(row.goal, row.accountName, account?.balanceCents ?? 0);
+  const [sums, monthly] = await Promise.all([
+    sumProgressByCategory(ctx, [row.goal.categoryId]),
+    row.goal.billRecurrenceId ? pendingBillAmounts(ctx, [row.goal.billRecurrenceId]) : Promise.resolve(new Map<string, number>()),
+  ]);
+  return withProgress(
+    row.goal,
+    row.categoryName,
+    sums.get(row.goal.categoryId) ?? 0,
+    row.goal.billRecurrenceId ? (monthly.get(row.goal.billRecurrenceId) ?? null) : null,
+  );
 }
 
+// ---------------------------------------------------------------------------
+// Criação, edição e arquivamento
+// ---------------------------------------------------------------------------
+
 export async function createGoal(ctx: WalletContext, input: NewGoalInput): Promise<Goal> {
-  const name = input.name.trim();
-  if (name.length === 0 || name.length > 60) throw new Error('Nome inválido.');
-  if (input.targetAmountCents <= 0) throw new Error('O valor-alvo precisa ser maior que zero.');
+  const name = validateName(input.name);
+  if (!Number.isSafeInteger(input.targetAmountCents) || input.targetAmountCents <= 0) {
+    throw new Error('O valor-alvo precisa ser maior que zero.');
+  }
 
-  const account = await getAccount(ctx, input.accountId);
-  if (!account) throw new Error('Conta não encontrada.');
+  return ctx.db.transaction(async (tx) => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const categoryId = await createGoalCategory(txCtx, name);
 
-  const [row] = await ctx.db
-    .insert(goals)
-    .values({
-      walletId: ctx.walletId,
-      name,
-      kind: input.kind,
-      targetAmountCents: input.targetAmountCents,
-      targetDate: input.targetDate ?? null,
-      accountId: input.accountId,
-    })
-    .returning();
-  return row!;
+    let billRecurrenceId: string | null = null;
+    if (input.targetDate) {
+      const created = await createRecurringBill(txCtx, {
+        description: `Aporte meta: ${name}`,
+        amountCents: monthlyContribution(input.targetAmountCents, input.targetDate),
+        dueDate: firstDueDate(),
+        categoryId,
+        recurrence: { frequency: 'monthly' },
+      });
+      billRecurrenceId = created.recurrenceId;
+    }
+
+    const [row] = await tx
+      .insert(goals)
+      .values({
+        walletId: ctx.walletId,
+        name,
+        kind: input.kind,
+        targetAmountCents: input.targetAmountCents,
+        targetDate: input.targetDate ?? null,
+        categoryId,
+        billRecurrenceId,
+      })
+      .returning();
+    if (!row) throw new Error('Falha ao criar a meta.');
+    return row;
+  });
 }
 
 export async function updateGoal(ctx: WalletContext, goalId: string, patch: GoalPatch): Promise<Goal> {
-  const values: Partial<typeof goals.$inferInsert> = {};
-  if (patch.name !== undefined) {
-    const name = patch.name.trim();
-    if (name.length === 0 || name.length > 60) throw new Error('Nome inválido.');
-    values.name = name;
-  }
-  if (patch.kind !== undefined) values.kind = patch.kind;
-  if (patch.targetAmountCents !== undefined) {
-    if (patch.targetAmountCents <= 0) throw new Error('O valor-alvo precisa ser maior que zero.');
-    values.targetAmountCents = patch.targetAmountCents;
-  }
-  if (patch.targetDate !== undefined) values.targetDate = patch.targetDate;
+  return ctx.db.transaction(async (tx) => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const [current] = await tx
+      .select()
+      .from(goals)
+      .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId), isNull(goals.archivedAt)))
+      .for('update')
+      .limit(1);
+    if (!current) throw new Error('Meta não encontrada.');
 
-  const [row] = await ctx.db
-    .update(goals)
-    .set(values)
-    .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId), isNull(goals.archivedAt)))
-    .returning();
-  if (!row) throw new Error('Meta não encontrada.');
-  return row;
+    const values: Partial<typeof goals.$inferInsert> = {};
+    if (patch.name !== undefined) values.name = validateName(patch.name);
+    if (patch.kind !== undefined) values.kind = patch.kind;
+    if (patch.targetAmountCents !== undefined) {
+      if (!Number.isSafeInteger(patch.targetAmountCents) || patch.targetAmountCents <= 0) {
+        throw new Error('O valor-alvo precisa ser maior que zero.');
+      }
+      values.targetAmountCents = patch.targetAmountCents;
+    }
+    if (patch.targetDate !== undefined) values.targetDate = patch.targetDate;
+
+    const targetChanged = patch.targetAmountCents !== undefined || patch.targetDate !== undefined;
+    if (targetChanged) {
+      const newTarget = values.targetAmountCents ?? current.targetAmountCents;
+      const newTargetDate = patch.targetDate !== undefined ? patch.targetDate : current.targetDate;
+      const sums = await sumProgressByCategory(txCtx, [current.categoryId]);
+      const currentAmount = sums.get(current.categoryId) ?? 0;
+
+      if (newTargetDate) {
+        const monthly = monthlyContribution(newTarget - currentAmount, newTargetDate);
+        if (current.billRecurrenceId) {
+          const [pendingBill] = await tx
+            .select({ id: bills.id })
+            .from(bills)
+            .where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, current.billRecurrenceId), eq(bills.status, 'pending')))
+            .limit(1);
+          if (pendingBill) await updateBill(txCtx, pendingBill.id, { amountCents: monthly });
+        } else {
+          const created = await createRecurringBill(txCtx, {
+            description: `Aporte meta: ${values.name ?? current.name}`,
+            amountCents: monthly,
+            dueDate: firstDueDate(),
+            categoryId: current.categoryId,
+            recurrence: { frequency: 'monthly' },
+          });
+          values.billRecurrenceId = created.recurrenceId;
+        }
+      } else if (current.billRecurrenceId) {
+        await cancelBillSeries(txCtx, current.billRecurrenceId);
+        values.billRecurrenceId = null;
+      }
+    }
+
+    const [row] = await tx
+      .update(goals)
+      .set(values)
+      .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)))
+      .returning();
+    if (!row) throw new Error('Meta não encontrada.');
+    return row;
+  });
 }
 
-/** Arquivamento soft — a conta e o histórico de lançamentos continuam intactos. */
+/** Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos (só param de contar como "ativa"). */
 export async function archiveGoal(ctx: WalletContext, goalId: string): Promise<void> {
-  const [row] = await ctx.db
-    .update(goals)
-    .set({ archivedAt: new Date() })
-    .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId), isNull(goals.archivedAt)))
-    .returning({ id: goals.id });
-  if (!row) throw new Error('Meta não encontrada ou já arquivada.');
+  return ctx.db.transaction(async (tx) => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const [row] = await tx
+      .update(goals)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId), isNull(goals.archivedAt)))
+      .returning();
+    if (!row) throw new Error('Meta não encontrada ou já arquivada.');
+
+    if (row.billRecurrenceId) await cancelBillSeries(txCtx, row.billRecurrenceId);
+    await tx
+      .update(categories)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, row.categoryId)));
+  });
 }

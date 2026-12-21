@@ -764,13 +764,13 @@ describe('GET/POST /api/v1/recorrentes e PATCH /api/v1/recorrentes/{id}', () => 
 });
 
 describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
-  it('cria, lista, edita e arquiva uma meta; progresso segue o saldo da conta vinculada', async () => {
+  it('cria, lista, edita e arquiva uma meta; progresso segue os lançamentos da categoria dedicada', async () => {
     const created = await (
       await metasRoute.POST(
         req('/metas', {
           method: 'POST',
           key: ownerKey,
-          body: { name: 'Viagem', kind: 'travel', target: '1000.00', account_id: w1.defaultAccountId },
+          body: { name: 'Viagem', kind: 'travel', target: '1000.00' },
         }),
         noParams,
       )
@@ -779,16 +779,32 @@ describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
       name: 'Viagem',
       kind: 'travel',
       target: { amount_cents: 100000 },
-      account: { id: w1.defaultAccountId },
+      current: { amount_cents: 0 },
       progress_pct: 0,
+      monthly_contribution: null,
     });
     const id = created.goal.id as string;
+    const categoryId = created.goal.category.id as string;
 
-    const list = await (await metasRoute.GET(req('/metas', { key: ownerKey }), noParams)).json();
-    expect(list.data.some((g: { id: string }) => g.id === id)).toBe(true);
+    // Aporte: lançamento normal na categoria dedicada da meta, feito em /lancamentos.
+    await lancamentos.POST(
+      req('/lancamentos', {
+        method: 'POST',
+        key: ownerKey,
+        body: {
+          type: 'expense',
+          amount: '300.00',
+          description: 'Aporte',
+          occurred_on: todayIso(),
+          category_id: categoryId,
+          idempotency_key: 'goal-aporte-1',
+        },
+      }),
+      noParams,
+    );
 
     const got = await (await metaRoute.GET(req(`/metas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).json();
-    expect(got.goal.id).toBe(id);
+    expect(got.goal).toMatchObject({ id, current: { amount_cents: 30000 }, progress_pct: 30 });
 
     const patched = await (
       await metaRoute.PATCH(req(`/metas/${id}`, { method: 'PATCH', key: ownerKey, body: { target: '2000.00' } }), {
@@ -796,6 +812,9 @@ describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
       })
     ).json();
     expect(patched.goal.target.amount_cents).toBe(200000);
+
+    const list = await (await metasRoute.GET(req('/metas', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((g: { id: string }) => g.id === id)).toBe(true);
 
     const archived = await metaRoute.DELETE(req(`/metas/${id}`, { method: 'DELETE', key: ownerKey }), {
       params: Promise.resolve({ id }),
@@ -807,5 +826,39 @@ describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
     expect((await metaRoute.GET(req(`/metas/not-a-uuid`, { key: ownerKey }), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(
       404,
     );
+  });
+
+  it('meta com prazo gera conta a pagar mensal do aporte; pagá-la lança na categoria da meta', async () => {
+    const created = await (
+      await metasRoute.POST(
+        req('/metas', {
+          method: 'POST',
+          key: ownerKey,
+          body: { name: 'Reserva', kind: 'saving', target: '1200.00', target_date: addToIsoDate(todayIso(), { months: 6 }) },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.goal.monthly_contribution).toMatchObject({ amount_cents: 20000 });
+
+    const pending = await (
+      await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)
+    ).json();
+    const generatedBill = pending.data.find(
+      (b: { category: { id: string } | null }) => b.category?.id === created.goal.category.id,
+    );
+    expect(generatedBill).toMatchObject({ amount_cents: 20000 });
+
+    const paid = await (
+      await billRoute.PATCH(req(`/bills/${generatedBill.id}`, { method: 'PATCH', key: ownerKey, body: { status: 'paid' } }), {
+        params: Promise.resolve({ id: generatedBill.id }),
+      })
+    ).json();
+    expect(paid.bill.status).toBe('paid');
+
+    const refreshed = await (
+      await metaRoute.GET(req(`/metas/${created.goal.id}`, { key: ownerKey }), { params: Promise.resolve({ id: created.goal.id }) })
+    ).json();
+    expect(refreshed.goal.current.amount_cents).toBe(20000);
   });
 });

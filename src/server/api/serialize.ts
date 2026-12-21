@@ -119,7 +119,8 @@ export function serializeGoal(g: GoalWithProgress) {
     current: money(g.currentAmountCents),
     progress_pct: g.progressPct,
     target_date: g.targetDate,
-    account: { id: g.accountId, name: g.accountName },
+    category: { id: g.categoryId, name: g.categoryName },
+    monthly_contribution: g.monthlyContributionCents !== null ? money(g.monthlyContributionCents) : null,
     archived_at: g.archivedAt ? g.archivedAt.toISOString() : null,
   };
 }
