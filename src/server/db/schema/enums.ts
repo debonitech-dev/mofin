@@ -35,3 +35,6 @@ export const transactionSource = pgEnum('transaction_source', [
 ]);
 
 export const billStatus = pgEnum('bill_status', ['pending', 'paid', 'canceled']);
+
+/** Categoria descritiva de uma meta financeira (§ metas): sem efeito no cálculo de progresso. */
+export const goalKind = pgEnum('goal_kind', ['saving', 'travel', 'debt', 'other']);

@@ -40,6 +40,8 @@ const SCOPE_OPTIONS = [
   { value: "budgets:write", label: "Criar e editar orçamentos", defaultChecked: false },
   { value: "recurring:read", label: "Consultar lançamentos recorrentes", defaultChecked: false },
   { value: "recurring:write", label: "Criar e editar lançamentos recorrentes", defaultChecked: false },
+  { value: "goals:read", label: "Consultar metas", defaultChecked: false },
+  { value: "goals:write", label: "Criar e editar metas", defaultChecked: false },
 ] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {

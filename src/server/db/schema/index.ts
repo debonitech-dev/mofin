@@ -12,3 +12,4 @@ export * from './transactions';
 export * from './importRows';
 export * from './bills';
 export * from './budgets';
+export * from './goals';

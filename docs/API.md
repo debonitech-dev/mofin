@@ -77,6 +77,8 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `budgets:write` | `POST /orcamentos`, `PATCH /orcamentos/{id}`, `DELETE /orcamentos/{id}` |
 | `recurring:read` | `GET /recorrentes` |
 | `recurring:write` | `POST /recorrentes`, `PATCH /recorrentes/{id}` |
+| `goals:read` | `GET /metas`, `GET /metas/{id}` |
+| `goals:write` | `POST /metas`, `PATCH /metas/{id}`, `DELETE /metas/{id}` |
 
 `GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites, chaves e importação de extrato não são acessíveis pela API.
 
@@ -522,6 +524,32 @@ Escopo: `recurring:write`.
 ### PATCH /api/v1/recorrentes/{id}
 
 Escopo: `recurring:write`. Edita qualquer campo da regra e/ou ativa/desativa com `{ "active": false }` / `{ "active": true }` — uma regra desativada para de gerar novas ocorrências, mas nunca é excluída. `start_date`/`next_occurrence` nunca mudam por aqui.
+
+### GET /api/v1/metas
+
+Escopo: `goals:read`. Lista metas ativas (viagem, poupança, quitar dívida) com progresso calculado. O progresso nunca é um contador à parte: é sempre o saldo atual da conta vinculada à meta. Resposta `200`: `{ "data": [ { "id", "name", "kind", "target": { "amount_cents", "amount" }, "current": { "amount_cents", "amount" }, "progress_pct", "target_date", "account": { "id", "name" }, "archived_at" } ], "count": 1 }`. `kind` ∈ `saving`, `travel`, `debt`, `other`.
+
+### POST /api/v1/metas
+
+Escopo: `goals:write`.
+
+```json
+{ "name": "Viagem para a praia", "kind": "travel", "target": "5000.00", "account_id": "…", "target_date": "2027-01-15" }
+```
+
+`account_id` é a conta cujo saldo vai medir o progresso — dedique uma conta só para a meta, se possível. `target_date` é opcional. Resposta `201`: `{ "goal": { … } }`.
+
+### GET /api/v1/metas/{id}
+
+Escopo: `goals:read`. Resposta `200`: `{ "goal": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### PATCH /api/v1/metas/{id}
+
+Escopo: `goals:write`. Edita `name`, `kind`, `target`/`target_cents` e `target_date` — a conta vinculada não muda (crie outra meta para isso).
+
+### DELETE /api/v1/metas/{id}
+
+Escopo: `goals:write`. Arquivamento soft — a conta e o histórico de lançamentos continuam intactos. Já arquivada ⇒ `409 already_archived`.
 
 ---
 

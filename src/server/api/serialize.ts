@@ -5,6 +5,7 @@ import type { BillView } from '@/server/dal/bills';
 import type { BudgetRow } from '@/server/dal/budgets';
 import type { Category } from '@/server/dal/categories';
 import type { PossibleDuplicate } from '@/server/dal/context';
+import type { GoalWithProgress } from '@/server/dal/goals';
 import type { RecurringRuleView } from '@/server/dal/recurring';
 import { diffDays, money } from './schemas';
 
@@ -106,6 +107,20 @@ export function serializeBudgetRow(b: BudgetRow) {
     ...money(b.limitCents),
     month: b.month,
     warn_threshold_pct: b.warnThresholdPct,
+  };
+}
+
+export function serializeGoal(g: GoalWithProgress) {
+  return {
+    id: g.id,
+    name: g.name,
+    kind: g.kind,
+    target: money(g.targetAmountCents),
+    current: money(g.currentAmountCents),
+    progress_pct: g.progressPct,
+    target_date: g.targetDate,
+    account: { id: g.accountId, name: g.accountName },
+    archived_at: g.archivedAt ? g.archivedAt.toISOString() : null,
   };
 }
 

@@ -438,6 +438,41 @@ export const patchRecurringRuleSchema = z
   });
 
 // ---------------------------------------------------------------------------
+// GET/POST /api/v1/metas, PATCH/DELETE /api/v1/metas/{id}
+// ---------------------------------------------------------------------------
+
+export const GOAL_KINDS = ['saving', 'travel', 'debt', 'other'] as const;
+
+export const createGoalSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60),
+    kind: z.enum(GOAL_KINDS).optional().default('saving'),
+    target: z.string().trim().min(1).max(32).optional(),
+    target_cents: z.number().int().optional(),
+    account_id: z.uuid(),
+    target_date: isoDateSchema.optional(),
+  })
+  .strict()
+  .refine((v) => (v.target === undefined) !== (v.target_cents === undefined), {
+    message: 'Informe exatamente um entre target e target_cents.',
+    path: ['target'],
+  });
+
+export const patchGoalSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    kind: z.enum(GOAL_KINDS).optional(),
+    target: z.string().trim().min(1).max(32).optional(),
+    target_cents: z.number().int().optional(),
+    target_date: isoDateSchema.nullable().optional(),
+  })
+  .strict()
+  .refine((v) => !(v.target !== undefined && v.target_cents !== undefined), {
+    message: 'Informe no máximo um entre target e target_cents.',
+    path: ['target'],
+  });
+
+// ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
 

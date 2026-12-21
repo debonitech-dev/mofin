@@ -24,6 +24,8 @@ const orcamentosRoute = await import('@/app/api/v1/orcamentos/route');
 const orcamentoRoute = await import('@/app/api/v1/orcamentos/[id]/route');
 const recorrentesRoute = await import('@/app/api/v1/recorrentes/route');
 const recorrenteRoute = await import('@/app/api/v1/recorrentes/[id]/route');
+const metasRoute = await import('@/app/api/v1/metas/route');
+const metaRoute = await import('@/app/api/v1/metas/[id]/route');
 const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
@@ -99,6 +101,8 @@ beforeAll(async () => {
         'budgets:write',
         'recurring:read',
         'recurring:write',
+        'goals:read',
+        'goals:write',
       ],
     })
   ).plaintext;
@@ -756,5 +760,52 @@ describe('GET/POST /api/v1/recorrentes e PATCH /api/v1/recorrentes/{id}', () => 
       })
     ).json();
     expect(reactivated.recurring_rule.active).toBe(true);
+  });
+});
+
+describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
+  it('cria, lista, edita e arquiva uma meta; progresso segue o saldo da conta vinculada', async () => {
+    const created = await (
+      await metasRoute.POST(
+        req('/metas', {
+          method: 'POST',
+          key: ownerKey,
+          body: { name: 'Viagem', kind: 'travel', target: '1000.00', account_id: w1.defaultAccountId },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.goal).toMatchObject({
+      name: 'Viagem',
+      kind: 'travel',
+      target: { amount_cents: 100000 },
+      account: { id: w1.defaultAccountId },
+      progress_pct: 0,
+    });
+    const id = created.goal.id as string;
+
+    const list = await (await metasRoute.GET(req('/metas', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((g: { id: string }) => g.id === id)).toBe(true);
+
+    const got = await (await metaRoute.GET(req(`/metas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).json();
+    expect(got.goal.id).toBe(id);
+
+    const patched = await (
+      await metaRoute.PATCH(req(`/metas/${id}`, { method: 'PATCH', key: ownerKey, body: { target: '2000.00' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.goal.target.amount_cents).toBe(200000);
+
+    const archived = await metaRoute.DELETE(req(`/metas/${id}`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(archived.status).toBe(200);
+    expect(
+      (await metaRoute.DELETE(req(`/metas/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) })).status,
+    ).toBe(409);
+    expect((await metaRoute.GET(req(`/metas/not-a-uuid`, { key: ownerKey }), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(
+      404,
+    );
   });
 });
