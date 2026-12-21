@@ -1,11 +1,12 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
+import { useActionState, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { formatBRL } from '@/lib/money';
 import {
   createAccountAction,
   updateAccountAction,
@@ -27,6 +28,9 @@ export type AccountFormValues = {
   type?: (typeof ACCOUNT_TYPES)[number]['value'];
   isDefault?: boolean;
   color?: string | null;
+  creditLimitCents?: number | null;
+  closingDay?: number | null;
+  dueDay?: number | null;
 };
 
 const initialState: AccountFormState = { status: 'idle' };
@@ -41,6 +45,10 @@ export function AccountForm({
   const isEdit = Boolean(defaultValues?.id);
   const action = isEdit ? updateAccountAction : createAccountAction;
   const [state, formAction, pending] = useActionState(action, initialState);
+  const [type, setType] = useState<(typeof ACCOUNT_TYPES)[number]['value']>(
+    defaultValues?.type ?? 'checking',
+  );
+  const isCreditCard = type === 'credit_card';
 
   useEffect(() => {
     if (state.status === 'ok') {
@@ -71,7 +79,8 @@ export function AccountForm({
           id="type"
           name="type"
           required
-          defaultValue={defaultValues?.type ?? 'checking'}
+          value={type}
+          onChange={(e) => setType(e.target.value as (typeof ACCOUNT_TYPES)[number]['value'])}
           className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           {ACCOUNT_TYPES.map((t) => (
@@ -81,6 +90,51 @@ export function AccountForm({
           ))}
         </select>
       </div>
+
+      {isCreditCard ? (
+        <>
+          <div className="space-y-1">
+            <Label htmlFor="creditLimit">Limite do cartão (opcional)</Label>
+            <Input
+              id="creditLimit"
+              name="creditLimit"
+              inputMode="decimal"
+              placeholder="R$ 0,00"
+              defaultValue={
+                defaultValues?.creditLimitCents != null
+                  ? formatBRL(defaultValues.creditLimitCents).replace('R$', '').trim()
+                  : undefined
+              }
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="closingDay">Dia de fechamento</Label>
+              <Input
+                id="closingDay"
+                name="closingDay"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="Ex.: 20"
+                defaultValue={defaultValues?.closingDay ?? undefined}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="dueDay">Dia de vencimento</Label>
+              <Input
+                id="dueDay"
+                name="dueDay"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="Ex.: 28"
+                defaultValue={defaultValues?.dueDay ?? undefined}
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
 
       {isEdit ? null : (
         <div className="space-y-1">

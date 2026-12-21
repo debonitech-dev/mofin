@@ -35,6 +35,10 @@ const baseFields = {
   isDefault: z.boolean().optional(),
   color: z.string().trim().max(32).optional(),
   icon: z.string().trim().max(32).optional(),
+  // Só usados quando type === 'credit_card' (ver nota em createAccountAction).
+  creditLimit: z.string().trim().optional(),
+  closingDay: z.string().trim().optional(),
+  dueDay: z.string().trim().optional(),
 };
 
 const createSchema = z.object(baseFields);
@@ -52,6 +56,23 @@ function parseInitialBalance(raw: string | undefined): number {
   }
 }
 
+/** Só preenchido quando a conta é `credit_card` (§2.2 `financial_accounts`). */
+function parseCreditLimit(raw: string | undefined): number | null {
+  if (!raw || raw.trim() === '') return null;
+  try {
+    return parseBRL(raw);
+  } catch {
+    throw new Error('Limite do cartão inválido.');
+  }
+}
+
+function parseDay(raw: string | undefined, fieldLabel: string): number | null {
+  if (!raw || raw.trim() === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 31) throw new Error(`${fieldLabel} deve ser entre 1 e 31.`);
+  return n;
+}
+
 function formToAccountFields(formData: FormData) {
   return {
     name: formData.get('name'),
@@ -60,6 +81,9 @@ function formToAccountFields(formData: FormData) {
     isDefault: formData.get('isDefault') === 'on',
     color: formData.get('color') || undefined,
     icon: formData.get('icon') || undefined,
+    creditLimit: formData.get('creditLimit') ?? undefined,
+    closingDay: formData.get('closingDay') ?? undefined,
+    dueDay: formData.get('dueDay') ?? undefined,
   };
 }
 
@@ -78,6 +102,7 @@ export async function createAccountAction(
 
   try {
     const initialBalanceCents = parseInitialBalance(parsed.data.initialBalance);
+    const isCreditCard = parsed.data.type === 'credit_card';
     await createAccount(ctx, {
       name: parsed.data.name,
       type: parsed.data.type,
@@ -85,6 +110,9 @@ export async function createAccountAction(
       isDefault: parsed.data.isDefault,
       color: parsed.data.color ?? null,
       icon: parsed.data.icon ?? null,
+      creditLimitCents: isCreditCard ? parseCreditLimit(parsed.data.creditLimit) : null,
+      closingDay: isCreditCard ? parseDay(parsed.data.closingDay, 'Dia de fechamento') : null,
+      dueDay: isCreditCard ? parseDay(parsed.data.dueDay, 'Dia de vencimento') : null,
     });
   } catch (error) {
     return {
@@ -114,14 +142,19 @@ export async function updateAccountAction(
     return { status: 'error', message: 'Muitas tentativas. Tente novamente mais tarde.' };
 
   try {
-    const initialBalanceCents = parseInitialBalance(parsed.data.initialBalance);
+    // O formulário de edição não mostra "saldo inicial" (só existe na
+    // criação), então `initialBalance` nunca vem no FormData aqui — omitir
+    // a chave em vez de gravar 0, para não zerar o saldo inicial a cada edição.
+    const isCreditCard = parsed.data.type === 'credit_card';
     await updateAccount(ctx, parsed.data.id, {
       name: parsed.data.name,
       type: parsed.data.type,
-      initialBalanceCents,
       isDefault: parsed.data.isDefault,
       color: parsed.data.color ?? null,
       icon: parsed.data.icon ?? null,
+      creditLimitCents: isCreditCard ? parseCreditLimit(parsed.data.creditLimit) : null,
+      closingDay: isCreditCard ? parseDay(parsed.data.closingDay, 'Dia de fechamento') : null,
+      dueDay: isCreditCard ? parseDay(parsed.data.dueDay, 'Dia de vencimento') : null,
     });
   } catch (error) {
     return {

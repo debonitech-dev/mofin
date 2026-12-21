@@ -67,6 +67,24 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
             </p>
           </div>
 
+          {account.type === 'credit_card' ? (
+            <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-sm">
+              <div>
+                <p className="text-xs text-muted-foreground">Limite</p>
+                <p className="font-medium">
+                  {account.creditLimitCents != null ? formatBRL(account.creditLimitCents) : '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground">Fecha / vence</p>
+                <p className="font-medium">
+                  {account.closingDay ? `dia ${account.closingDay}` : '—'} /{' '}
+                  {account.dueDay ? `dia ${account.dueDay}` : '—'}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {account.archivedAt ? null : (
             <div className="flex flex-wrap gap-2">
               <EditAccountDialog account={account} />

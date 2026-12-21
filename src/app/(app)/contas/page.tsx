@@ -60,6 +60,9 @@ export default async function ContasPage() {
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {ACCOUNT_TYPE_LABELS[account.type] ?? account.type}
+                      {account.type === 'credit_card' && account.dueDay
+                        ? ` · vence dia ${account.dueDay}`
+                        : null}
                     </p>
                   </div>
                   <p
