@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Relatório HTML de cobertura do Vitest (gitignored, mas o ESLint não
+    // respeita .gitignore por padrão).
+    "coverage/**",
   ]),
   // Plano §7.5 / Onda 0: nenhum log solto em código de servidor — só o
   // logger central (server/security/logger.ts) pode usar console.*.

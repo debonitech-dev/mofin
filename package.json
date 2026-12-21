@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "check:free-tier": "node scripts/check-free-tier.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "format": "prettier --write ."
@@ -32,7 +33,7 @@
     "lucide-react": "^1.94.0",
     "next": "16.5.3",
     "next-auth": "5.0.0-beta.32",
-    "nodemailer": "^8.0.11",
+    "nodemailer": "^10.1.4",
     "papaparse": "^5.7.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",

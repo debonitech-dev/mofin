@@ -270,21 +270,26 @@ function advanceOccurrence(
   interval: number,
   dayOfMonth: number | null,
 ): string {
-  let next: string;
   if (frequency === 'weekly') {
-    next = addToIsoDate(current, { days: 7 * interval });
-  } else if (frequency === 'yearly') {
-    next = addToIsoDate(current, { years: interval });
-  } else {
-    next = addToIsoDate(current, { months: interval });
+    return addToIsoDate(current, { days: 7 * interval });
   }
-  if (frequency === 'monthly' && dayOfMonth) {
-    const [y, m] = next.split('-').map(Number) as [number, number];
-    const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-    const day = Math.min(dayOfMonth, lastDayOfMonth);
-    next = `${next.slice(0, 7)}-${String(day).padStart(2, '0')}`;
+  if (frequency === 'yearly') {
+    return addToIsoDate(current, { years: interval });
   }
-  return next;
+
+  // Mensal: avança a partir do dia 1 do mês, nunca do dia de `current`.
+  // `addToIsoDate` soma mês e dia num único `Date.UTC`, então partir do
+  // dia real (ex. 31) rola direto para o mês seguinte quando o mês de
+  // destino é mais curto (31/jan + 1 mês ⇒ 3/mar, pulando fevereiro
+  // inteiro) — o clamp abaixo nunca chegava a rodar no mês certo. Âncora
+  // no dia 1 evita esse overflow; o dia efetivo é sempre clampado aqui.
+  const anchor = `${current.slice(0, 7)}-01`;
+  const nextMonthStart = addToIsoDate(anchor, { months: interval });
+  const [y, m] = nextMonthStart.split('-').map(Number) as [number, number];
+  const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const targetDay = dayOfMonth ?? Number(current.slice(8, 10));
+  const day = Math.min(targetDay, lastDayOfMonth);
+  return `${nextMonthStart.slice(0, 7)}-${String(day).padStart(2, '0')}`;
 }
 
 export interface MaterializeResult {

@@ -69,5 +69,14 @@ export async function GET(request: NextRequest): Promise<Response> {
 export async function POST(request: NextRequest): Promise<Response> {
   const path = stripTrailingSlash(request.nextUrl.pathname);
   if (path === SIGNIN_PATH) return notFound();
+  // O fluxo real (`requestOtpAction`/`login/verificar`) só navega via GET
+  // para este callback (ver `actions/auth.ts`); POST é rejeitado para que
+  // nenhum caminho verifique o código sem passar pelo rate limit do GET
+  // acima — @auth/core lê `query.token`/`query.email` de `url.searchParams`
+  // em qualquer método, então um POST com os mesmos parâmetros bypassaria
+  // `limitOtpVerify` por inteiro se fosse repassado a `handlers.POST`.
+  if (path === CALLBACK_PATH) {
+    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET' } });
+  }
   return handlers.POST(request);
 }
