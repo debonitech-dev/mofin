@@ -14,7 +14,7 @@ import {
   Receipt,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import * as React from "react";
 
 import {
@@ -48,6 +48,14 @@ const moreItems = [
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === href : pathname.startsWith(href);
+}
+
+/** Rotas cujo filtro de mês (`?mes=`) deve seguir o usuário ao navegar pela nav. */
+const MONTH_AWARE_ROUTES = ["/dashboard", "/lancamentos", "/contas-a-pagar"];
+
+function withMonth(href: string, mes: string | null) {
+  if (!mes || !MONTH_AWARE_ROUTES.includes(href)) return href;
+  return `${href}?mes=${mes}`;
 }
 
 type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
@@ -114,6 +122,7 @@ function NavLink({
  */
 export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {}) {
   const pathname = usePathname();
+  const mes = useSearchParams().get("mes");
   const [moreOpen, setMoreOpen] = React.useState(false);
 
   return (
@@ -123,7 +132,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
     >
       <div className="mx-auto flex max-w-md items-stretch px-1">
         {primaryItems.map((item) => (
-          <NavLink key={item.href} {...item} active={isActive(pathname, item.href)} />
+          <NavLink key={item.href} {...item} href={withMonth(item.href, mes)} active={isActive(pathname, item.href)} />
         ))}
 
         <div className="flex flex-1 items-center justify-center">
@@ -137,7 +146,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
         </div>
 
         {secondaryItems.map((item) => (
-          <NavLink key={item.href} {...item} active={isActive(pathname, item.href)} />
+          <NavLink key={item.href} {...item} href={withMonth(item.href, mes)} active={isActive(pathname, item.href)} />
         ))}
 
         <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
@@ -178,6 +187,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
  */
 export function TopTabs() {
   const pathname = usePathname();
+  const mes = useSearchParams().get("mes");
   const [moreOpen, setMoreOpen] = React.useState(false);
   const items = [...primaryItems, ...secondaryItems];
   const moreActive = moreItems.some((item) => isActive(pathname, item.href));
@@ -190,7 +200,7 @@ export function TopTabs() {
         return (
           <Link
             key={item.href}
-            href={item.href}
+            href={withMonth(item.href, mes)}
             aria-current={active ? "page" : undefined}
             className={cn(
               "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-200",

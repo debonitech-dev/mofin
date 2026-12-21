@@ -120,7 +120,7 @@ export default async function DashboardPage({
         ))}
       </div>
 
-      <Link href="/contas-a-pagar" className="block">
+      <Link href={`/contas-a-pagar?mes=${month}`} className="block">
         <Card
           data-testid="dashboard-bills-card"
           className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-1 hover:ring-foreground/20"
