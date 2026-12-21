@@ -7,8 +7,11 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   createApiKeyAction,
+  createManagedApiKeyAction,
   revokeApiKeyAction,
+  revokeManagedApiKeyAction,
   updateApiKeyScopesAction,
+  updateManagedApiKeyScopesAction,
   type CreateApiKeyState,
 } from "@/server/actions/apiKeys";
 
@@ -238,6 +241,220 @@ function EditScopesForm({ item, onDone }: { item: ApiKeyRow; onDone: () => void 
   function save() {
     startTransition(async () => {
       const result = await updateApiKeyScopesAction(item.id, Array.from(selected));
+      if (result.ok) {
+        toast.success("Permissões atualizadas.");
+        onDone();
+      } else {
+        toast.error(result.message ?? "Não foi possível atualizar.");
+      }
+    });
+  }
+
+  return (
+    <div className="space-y-3 border-t border-border pt-3">
+      <fieldset className="space-y-2">
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">Permissões desta chave</legend>
+        {SCOPE_OPTIONS.map((s) => (
+          <label key={s.value} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={selected.has(s.value)}
+              onChange={() => toggle(s.value)}
+              className="size-4"
+            />
+            <span>{s.label}</span>
+            <code className="text-xs text-muted-foreground">{s.value}</code>
+          </label>
+        ))}
+      </fieldset>
+      <div className="flex gap-2">
+        <Button type="button" size="sm" onClick={save} disabled={pending || selected.size === 0}>
+          {pending ? "Salvando…" : "Salvar permissões"}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onDone} disabled={pending}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Chaves de carteiras vinculadas (gerenciadas sem precisar entrar nelas)
+// ---------------------------------------------------------------------------
+
+export type ManagedWalletRow = {
+  walletId: string;
+  walletName: string;
+  keys: ApiKeyRow[];
+};
+
+const managedInitialState: CreateApiKeyState = { status: "idle" };
+
+export function ManagedWalletApiKeys({ wallets }: { wallets: ManagedWalletRow[] }) {
+  if (wallets.length === 0) return null;
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold">Chaves das carteiras vinculadas</h2>
+        <p className="text-xs text-muted-foreground">
+          Como você criou essas carteiras, pode gerar e gerenciar as chaves de API delas por aqui — sem precisar
+          que a outra pessoa saiba fazer isso.
+        </p>
+      </div>
+      {wallets.map((w) => (
+        <ManagedWalletSection key={w.walletId} wallet={w} />
+      ))}
+    </section>
+  );
+}
+
+function ManagedWalletSection({ wallet }: { wallet: ManagedWalletRow }) {
+  const [state, formAction, creating] = useActionState<CreateApiKeyState, FormData>(
+    createManagedApiKeyAction,
+    managedInitialState,
+  );
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const newKey = state.status === "created" && state.plaintext !== dismissedKey ? state : null;
+
+  const active = wallet.keys.filter((k) => !k.revokedAt);
+  const revoked = wallet.keys.filter((k) => k.revokedAt);
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+      <h3 className="font-semibold">{wallet.walletName}</h3>
+
+      {newKey ? (
+        <NewKeyPanel plaintext={newKey.plaintext} name={newKey.name} onDone={() => setDismissedKey(newKey.plaintext)} />
+      ) : null}
+
+      {active.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nenhuma chave ativa.</p>
+      ) : (
+        <ul className="space-y-2">
+          {active.map((k) => (
+            <ManagedKeyItem key={k.id} walletId={wallet.walletId} item={k} />
+          ))}
+        </ul>
+      )}
+      {revoked.length > 0 ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground">Revogadas ({revoked.length})</summary>
+          <ul className="mt-2 space-y-2">
+            {revoked.map((k) => (
+              <ManagedKeyItem key={k.id} walletId={wallet.walletId} item={k} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+
+      <details className="text-sm">
+        <summary className="cursor-pointer font-medium">Gerar nova chave para esta carteira</summary>
+        <form action={formAction} className="mt-3 space-y-3">
+          <input type="hidden" name="walletId" value={wallet.walletId} />
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium">Nome</span>
+            <input
+              name="name"
+              required
+              maxLength={60}
+              placeholder="Ex.: Assistente de WhatsApp"
+              className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+          </label>
+          <fieldset className="space-y-2 text-sm">
+            <legend className="mb-1 font-medium">Permissões</legend>
+            {SCOPE_OPTIONS.map((s) => (
+              <label key={s.value} className="flex items-center gap-2">
+                <input type="checkbox" name="scopes" value={s.value} defaultChecked={s.defaultChecked} className="size-4" />
+                <span>{s.label}</span>
+                <code className="text-xs text-muted-foreground">{s.value}</code>
+              </label>
+            ))}
+          </fieldset>
+          {state.status === "error" ? (
+            <p role="alert" className="text-sm text-destructive">
+              {state.message}
+            </p>
+          ) : null}
+          <Button type="submit" disabled={creating}>
+            <KeyRound aria-hidden="true" />
+            {creating ? "Gerando…" : "Gerar chave"}
+          </Button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
+function ManagedKeyItem({ walletId, item }: { walletId: string; item: ApiKeyRow }) {
+  const [pending, startTransition] = useTransition();
+  const [editing, setEditing] = useState(false);
+
+  function revoke() {
+    if (!window.confirm(`Revogar a chave “${item.name}”? O assistente que a usa para de funcionar na hora.`)) return;
+    startTransition(async () => {
+      const result = await revokeManagedApiKeyAction(walletId, item.id);
+      if (result.ok) toast.success("Chave revogada.");
+      else toast.error(result.message ?? "Não foi possível revogar.");
+    });
+  }
+
+  return (
+    <li className="space-y-3 rounded-xl border border-border bg-background p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-medium">{item.name}</p>
+          <p className="font-mono text-xs text-muted-foreground">{item.prefix}…</p>
+          <p className="text-xs text-muted-foreground">
+            Último uso: {formatDate(item.lastUsedAt)} · Criada em {formatDate(item.createdAt)}
+            {item.revokedAt ? ` · Revogada em ${formatDate(item.revokedAt)}` : ""}
+          </p>
+          <p className="text-xs text-muted-foreground">{item.scopes.join(", ")}</p>
+        </div>
+        {item.revokedAt ? null : (
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
+              {editing ? "Fechar" : "Editar permissões"}
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={revoke} disabled={pending}>
+              {pending ? "Revogando…" : "Revogar"}
+            </Button>
+          </div>
+        )}
+      </div>
+      {editing ? (
+        <ManagedEditScopesForm walletId={walletId} item={item} onDone={() => setEditing(false)} />
+      ) : null}
+    </li>
+  );
+}
+
+function ManagedEditScopesForm({
+  walletId,
+  item,
+  onDone,
+}: {
+  walletId: string;
+  item: ApiKeyRow;
+  onDone: () => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [selected, setSelected] = useState<Set<string>>(new Set(item.scopes));
+
+  function toggle(value: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value);
+      else next.add(value);
+      return next;
+    });
+  }
+
+  function save() {
+    startTransition(async () => {
+      const result = await updateManagedApiKeyScopesAction(walletId, item.id, Array.from(selected));
       if (result.ok) {
         toast.success("Permissões atualizadas.");
         onDone();

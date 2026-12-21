@@ -2,9 +2,10 @@ import { KeyRound } from "lucide-react";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
-import { ApiKeysManager, type ApiKeyRow } from "@/components/forms/api-keys-manager";
-import { listApiKeys } from "@/server/dal/apiKeys";
+import { ApiKeysManager, ManagedWalletApiKeys, type ApiKeyRow, type ManagedWalletRow } from "@/components/forms/api-keys-manager";
+import { listApiKeys, listManagedApiKeys } from "@/server/dal/apiKeys";
 import { requireWalletContext } from "@/server/dal/context";
+import { listCreatedWallets } from "@/server/dal/members";
 
 export const instant = false;
 
@@ -26,16 +27,15 @@ export default function ConfiguracoesApiPage() {
       <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando chaves…</p>}>
         <ApiKeysSection />
       </Suspense>
+      <Suspense fallback={null}>
+        <ManagedWalletsSection />
+      </Suspense>
     </div>
   );
 }
 
-async function ApiKeysSection() {
-  await connection();
-  const ctx = await requireWalletContext();
-  const keys = await listApiKeys(ctx);
-
-  const rows: ApiKeyRow[] = keys.map((k) => ({
+function toRows(keys: Awaited<ReturnType<typeof listApiKeys>>): ApiKeyRow[] {
+  return keys.map((k) => ({
     id: k.id,
     name: k.name,
     prefix: k.prefix,
@@ -47,6 +47,32 @@ async function ApiKeysSection() {
     revokedAt: k.revokedAt?.toISOString() ?? null,
     expiresAt: k.expiresAt?.toISOString() ?? null,
   }));
+}
 
-  return <ApiKeysManager keys={rows} isOwner={ctx.role === "owner"} />;
+async function ApiKeysSection() {
+  await connection();
+  const ctx = await requireWalletContext();
+  const keys = await listApiKeys(ctx);
+
+  return <ApiKeysManager keys={toRows(keys)} isOwner={ctx.role === "owner"} />;
+}
+
+/** Chaves das carteiras vinculadas que o usuário atual criou (§4.4.5). */
+async function ManagedWalletsSection() {
+  await connection();
+  const ctx = await requireWalletContext();
+  if (ctx.role !== "owner") return null;
+
+  const createdWallets = await listCreatedWallets(ctx);
+  if (createdWallets.length === 0) return null;
+
+  const wallets: ManagedWalletRow[] = await Promise.all(
+    createdWallets.map(async (w) => ({
+      walletId: w.id,
+      walletName: w.name,
+      keys: toRows(await listManagedApiKeys(ctx, w.id)),
+    })),
+  );
+
+  return <ManagedWalletApiKeys wallets={wallets} />;
 }

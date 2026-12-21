@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { users, wallets } from '@/server/db/schema';
+import { createLinkedWallet } from '@/server/dal/members';
 import { createTestWalletContext, registerSessionUserResolver } from '@/server/dal/context';
 import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
 import { buildFormData } from '../helpers/action-context';
@@ -93,5 +94,53 @@ describe('server/actions/apiKeys', () => {
 
     const revokedAgain = await revokeApiKeyAction(key!.id);
     expect(revokedAgain).toMatchObject({ ok: false });
+  });
+
+  it('chaves de carteira vinculada: owner gerencia sem ser membro, e a chave autentica via verifyApiKey', async () => {
+    const { createManagedApiKeyAction, updateManagedApiKeyScopesAction, revokeManagedApiKeyAction } = await import(
+      '@/server/actions/apiKeys'
+    );
+    const { verifyApiKey } = await import('@/server/dal/apiKeys');
+
+    const ctx = createTestWalletContext({ db: testDb, walletId, userId });
+    const linked = await createLinkedWallet(ctx, 'Carteira dos pais', 'pais@actions-apikeys.test');
+    expect(linked.kind).toBe('created');
+    if (linked.kind !== 'created') throw new Error('unreachable');
+
+    const fd = new FormData();
+    fd.append('walletId', linked.walletId);
+    fd.append('name', 'Assistente dos pais');
+    fd.append('scopes', 'transactions:write');
+    const created = await createManagedApiKeyAction({ status: 'idle' }, fd);
+    expect(created.status).toBe('created');
+    if (created.status !== 'created') throw new Error('unreachable');
+
+    const verified = await verifyApiKey(testDb, created.plaintext);
+    expect(verified).toMatchObject({ walletId: linked.walletId, userId });
+
+    const managedCtx = createTestWalletContext({ db: testDb, walletId: linked.walletId, userId });
+    const { listManagedApiKeys } = await import('@/server/dal/apiKeys');
+    const [key] = await listManagedApiKeys(managedCtx, linked.walletId);
+    expect(key).toBeDefined();
+
+    const updated = await updateManagedApiKeyScopesAction(linked.walletId, key!.id, ['transactions:read']);
+    expect(updated).toEqual({ ok: true });
+
+    const revoked = await revokeManagedApiKeyAction(linked.walletId, key!.id);
+    expect(revoked).toEqual({ ok: true });
+    expect(await verifyApiKey(testDb, created.plaintext)).toBeNull();
+
+    // Outro usuário (não criou a carteira) não pode gerenciar as chaves dela.
+    const [stranger] = await testDb
+      .insert(users)
+      .values({ email: 'estranho@actions-apikeys.test', walletId, role: 'member' })
+      .returning();
+    const strangerCtx = createTestWalletContext({ db: testDb, walletId, userId: stranger!.id });
+    await expect(
+      (await import('@/server/dal/apiKeys')).createManagedApiKey(strangerCtx, linked.walletId, {
+        name: 'Invasor',
+        scopes: ['transactions:write'],
+      }),
+    ).rejects.toThrow();
   });
 });

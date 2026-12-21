@@ -2,7 +2,7 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
-import { apiKeys, users } from '@/server/db/schema';
+import { apiKeys, users, wallets } from '@/server/db/schema';
 import { logger } from '@/server/security/logger';
 import type { Database, WalletContext, WalletRole } from './context';
 
@@ -237,6 +237,126 @@ export async function updateApiKeyScopes(ctx: WalletContext, apiKeyId: string, s
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Chaves de carteiras vinculadas (§4.4.5): o owner que CRIOU uma carteira
+// vinculada (`wallets.created_by_user_id`) pode gerenciar as chaves de API
+// dela sem ser membro — os convidados raramente sabem gerar chaves sozinhos.
+// A chave fica com `user_id` do próprio gerenciador; `verifyApiKey` aceita
+// esse caso mesmo sem ele ser membro daquela carteira (ver abaixo).
+// ---------------------------------------------------------------------------
+
+/** Garante que `ctx.userId` é quem criou `walletId` (e não é a própria carteira dele). */
+async function requireManagedWallet(ctx: WalletContext, walletId: string): Promise<void> {
+  const [wallet] = await ctx.db
+    .select({ id: wallets.id })
+    .from(wallets)
+    .where(and(eq(wallets.id, walletId), eq(wallets.createdByUserId, ctx.userId)))
+    .limit(1);
+  if (!wallet) throw new Error('Carteira não encontrada ou você não tem permissão sobre ela.');
+}
+
+export async function listManagedApiKeys(ctx: WalletContext, walletId: string): Promise<ApiKeySummary[]> {
+  await requireManagedWallet(ctx, walletId);
+  const rows = await ctx.db
+    .select({
+      id: apiKeys.id,
+      name: apiKeys.name,
+      prefix: apiKeys.prefix,
+      scopes: apiKeys.scopes,
+      userId: apiKeys.userId,
+      userName: users.name,
+      lastUsedAt: apiKeys.lastUsedAt,
+      expiresAt: apiKeys.expiresAt,
+      revokedAt: apiKeys.revokedAt,
+      createdAt: apiKeys.createdAt,
+    })
+    .from(apiKeys)
+    .innerJoin(users, eq(users.id, apiKeys.userId))
+    .where(eq(apiKeys.walletId, walletId))
+    .orderBy(desc(apiKeys.createdAt));
+  return rows.map((r) => ({ ...r, scopes: toScopes(r.scopes), isOwn: r.userId === ctx.userId }));
+}
+
+export async function createManagedApiKey(
+  ctx: WalletContext,
+  walletId: string,
+  input: CreateApiKeyInput,
+): Promise<{ apiKey: ApiKeySummary; plaintext: string }> {
+  await requireManagedWallet(ctx, walletId);
+  const scopes = Array.from(new Set(input.scopes.filter(isApiScope)));
+  if (scopes.length === 0) throw new Error('Selecione ao menos um escopo.');
+  const name = input.name.trim();
+  if (name.length === 0 || name.length > 60) throw new Error('Nome inválido.');
+
+  const generated = generateApiKey();
+  const [row] = await ctx.db
+    .insert(apiKeys)
+    .values({
+      walletId,
+      userId: ctx.userId,
+      name,
+      prefix: generated.prefix,
+      keyHash: generated.keyHash,
+      scopes,
+      expiresAt: input.expiresAt ?? null,
+    })
+    .returning();
+  if (!row) throw new Error('Falha ao criar a chave.');
+
+  logger.info({ event: 'api_key_created_managed', walletId, userId: ctx.userId, apiKeyId: row.id });
+
+  return {
+    plaintext: generated.plaintext,
+    apiKey: {
+      id: row.id,
+      name: row.name,
+      prefix: row.prefix,
+      scopes: toScopes(row.scopes),
+      userId: row.userId,
+      userName: null,
+      lastUsedAt: row.lastUsedAt,
+      expiresAt: row.expiresAt,
+      revokedAt: row.revokedAt,
+      createdAt: row.createdAt,
+      isOwn: true,
+    },
+  };
+}
+
+export async function updateManagedApiKeyScopes(
+  ctx: WalletContext,
+  walletId: string,
+  apiKeyId: string,
+  scopes: ApiScope[],
+): Promise<boolean> {
+  await requireManagedWallet(ctx, walletId);
+  const unique = Array.from(new Set(scopes.filter(isApiScope)));
+  if (unique.length === 0) throw new Error('Selecione ao menos um escopo.');
+
+  const [row] = await ctx.db
+    .update(apiKeys)
+    .set({ scopes: unique })
+    .where(and(eq(apiKeys.id, apiKeyId), eq(apiKeys.walletId, walletId), isNull(apiKeys.revokedAt)))
+    .returning({ id: apiKeys.id });
+  if (!row) return false;
+
+  logger.info({ event: 'api_key_scopes_updated_managed', walletId, userId: ctx.userId, apiKeyId: row.id });
+  return true;
+}
+
+export async function revokeManagedApiKey(ctx: WalletContext, walletId: string, apiKeyId: string): Promise<boolean> {
+  await requireManagedWallet(ctx, walletId);
+  const [row] = await ctx.db
+    .update(apiKeys)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiKeys.id, apiKeyId), eq(apiKeys.walletId, walletId), isNull(apiKeys.revokedAt)))
+    .returning({ id: apiKeys.id });
+  if (!row) return false;
+
+  logger.info({ event: 'api_key_revoked_managed', walletId, userId: ctx.userId, apiKeyId: row.id });
+  return true;
+}
+
 /** Revoga todas as chaves ativas de um usuário (remoção de membro — §4.4). */
 export async function revokeAllApiKeysForUser(db: Database, walletId: string, userId: string): Promise<number> {
   const rows = await db
@@ -278,12 +398,16 @@ export async function verifyApiKey(db: Database, rawKey: string, now = new Date(
       role: users.role,
     })
     .from(apiKeys)
-    .innerJoin(users, and(eq(users.id, apiKeys.userId), eq(users.walletId, apiKeys.walletId)))
+    .innerJoin(users, eq(users.id, apiKeys.userId))
+    .innerJoin(wallets, eq(wallets.id, apiKeys.walletId))
     .where(
       and(
         eq(apiKeys.keyHash, keyHash),
         isNull(apiKeys.revokedAt),
         or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
+        // Autor ainda membro da MESMA carteira, OU a chave é de uma carteira
+        // vinculada que o autor criou (gerenciada sem ser membro — §4.4.5).
+        or(eq(users.walletId, apiKeys.walletId), eq(wallets.createdByUserId, apiKeys.userId)),
       ),
     )
     .limit(1);
