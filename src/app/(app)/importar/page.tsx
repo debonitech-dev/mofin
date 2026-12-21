@@ -15,6 +15,8 @@ const STATUS_LABELS: Record<string, string> = {
   undone: 'Desfeita',
 };
 
+export const instant = false;
+
 export default async function ImportarPage() {
   const ctx = await requireWalletContext();
   const [accounts, batches] = await Promise.all([listAccounts(ctx), listImportBatches(ctx, { limit: 10 })]);

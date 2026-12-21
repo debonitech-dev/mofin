@@ -38,6 +38,8 @@ function shiftMonth(month: string, delta: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+export const instant = false;
+
 export default async function LancamentosPage({
   searchParams,
 }: {

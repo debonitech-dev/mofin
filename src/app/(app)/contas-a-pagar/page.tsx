@@ -24,6 +24,8 @@ function formatIsoDate(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
+export const instant = false;
+
 export default async function ContasAPagarPage() {
   const ctx = await requireWalletContext();
   const today = todayIso();

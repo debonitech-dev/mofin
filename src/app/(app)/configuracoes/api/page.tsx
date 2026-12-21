@@ -6,6 +6,8 @@ import { ApiKeysManager, type ApiKeyRow } from "@/components/forms/api-keys-mana
 import { listApiKeys } from "@/server/dal/apiKeys";
 import { requireWalletContext } from "@/server/dal/context";
 
+export const instant = false;
+
 export default function ConfiguracoesApiPage() {
   return (
     <div className="space-y-6">

@@ -10,6 +10,8 @@ import { archiveCategoryAction } from '@/server/actions/categories';
 import { listCategories, type Category, type CategoryWithChildren } from '@/server/dal/categories';
 import { requireWalletContext } from '@/server/dal/context';
 
+export const instant = false;
+
 export default async function CategoriasPage() {
   const ctx = await requireWalletContext();
   const [expenseCategories, incomeCategories] = await Promise.all([

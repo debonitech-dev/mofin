@@ -26,6 +26,8 @@ const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
 });
 
+export const instant = false;
+
 export default async function ContaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ctx = await requireWalletContext();

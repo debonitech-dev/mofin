@@ -3,6 +3,8 @@ import { listAccounts } from '@/server/dal/accounts';
 import { listCategoriesFlat } from '@/server/dal/categories';
 import { requireWalletContext } from '@/server/dal/context';
 
+export const instant = false;
+
 export default async function NovoLancamentoPage() {
   const ctx = await requireWalletContext();
   const [accounts, expenseCategories, incomeCategories] = await Promise.all([

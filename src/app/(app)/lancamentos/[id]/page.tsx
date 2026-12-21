@@ -10,6 +10,8 @@ import { listCategoriesFlat } from '@/server/dal/categories';
 import { requireWalletContext } from '@/server/dal/context';
 import { getTransaction, getTransfer } from '@/server/dal/transactions';
 
+export const instant = false;
+
 export default async function LancamentoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ctx = await requireWalletContext();

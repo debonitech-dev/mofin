@@ -51,6 +51,8 @@ async function ErrorContent({ searchParams }: { searchParams: PageProps<"/login/
   );
 }
 
+export const instant = false;
+
 export default function LoginErroPage(props: PageProps<"/login/erro">) {
   return (
     <Suspense fallback={<div className="h-56 rounded-2xl border border-border bg-card" />}>

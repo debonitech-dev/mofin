@@ -18,6 +18,8 @@ const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   other: 'Outra',
 };
 
+export const instant = false;
+
 export default async function ContasPage() {
   const ctx = await requireWalletContext();
   const accounts = await listAccounts(ctx);

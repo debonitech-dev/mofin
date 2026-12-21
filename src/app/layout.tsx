@@ -1,6 +1,7 @@
 import { SerwistProvider } from "@serwist/turbopack/react";
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Manrope } from "next/font/google";
+import { headers } from "next/headers";
 import "./globals.css";
 
 const manrope = Manrope({
@@ -59,7 +60,14 @@ const THEME_INIT_SCRIPT = `
 })();
 `;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // O nonce do CSP é gerado por requisição em `proxy.ts` e propagado via o
+  // header `x-nonce` (ver nota lá). Sem ele aqui, este script inline nunca
+  // teria nonce e o CSP (`strict-dynamic`) o bloquearia sempre — isso também
+  // força esta árvore inteira a ser renderizada por requisição, o que é
+  // necessário: o nonce muda a cada request (ver docs do Next.js sobre CSP).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
     <html
       lang="pt-BR"
@@ -67,7 +75,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground" suppressHydrationWarning>
         <SerwistProvider swUrl="/serwist/sw.js" disable={process.env.NODE_ENV !== "production"}>

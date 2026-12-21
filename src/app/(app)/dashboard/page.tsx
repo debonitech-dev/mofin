@@ -45,6 +45,8 @@ function formatMonthLabel(month: string): string {
   }).format(date);
 }
 
+export const instant = false;
+
 export default async function DashboardPage({
   searchParams,
 }: {

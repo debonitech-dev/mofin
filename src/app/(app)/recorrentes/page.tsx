@@ -17,6 +17,8 @@ const FREQUENCY_LABELS: Record<RecurringRuleView["frequency"], string> = {
   yearly: "Anual",
 };
 
+export const instant = false;
+
 export default async function RecorrentesPage() {
   const ctx = await requireWalletContext();
   const [rules, accounts, expenseCategories, incomeCategories] = await Promise.all([

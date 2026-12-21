@@ -79,6 +79,8 @@ async function MembersSection() {
   );
 }
 
+export const instant = false;
+
 export default function ConfiguracoesPage() {
   return (
     <div className="space-y-6">

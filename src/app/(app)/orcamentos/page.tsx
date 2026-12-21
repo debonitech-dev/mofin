@@ -17,6 +17,8 @@ import {
 import { listCategoriesFlat } from '@/server/dal/categories';
 import { requireWalletContext } from '@/server/dal/context';
 
+export const instant = false;
+
 export default async function OrcamentosPage() {
   const ctx = await requireWalletContext();
   const month = currentBudgetMonth();
