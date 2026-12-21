@@ -15,6 +15,15 @@ const resumo = await import('@/app/api/v1/resumo/route');
 const pendencias = await import('@/app/api/v1/pendencias/route');
 const billsRoute = await import('@/app/api/v1/bills/route');
 const billRoute = await import('@/app/api/v1/bills/[id]/route');
+const lancamentoRoute = await import('@/app/api/v1/lancamentos/[id]/route');
+const contasRoute = await import('@/app/api/v1/contas/route');
+const contaRoute = await import('@/app/api/v1/contas/[id]/route');
+const categoriasRoute = await import('@/app/api/v1/categorias/route');
+const categoriaRoute = await import('@/app/api/v1/categorias/[id]/route');
+const orcamentosRoute = await import('@/app/api/v1/orcamentos/route');
+const orcamentoRoute = await import('@/app/api/v1/orcamentos/[id]/route');
+const recorrentesRoute = await import('@/app/api/v1/recorrentes/route');
+const recorrenteRoute = await import('@/app/api/v1/recorrentes/[id]/route');
 const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
@@ -76,7 +85,21 @@ beforeAll(async () => {
   ownerKey = (
     await createApiKey(ownerCtx, {
       name: 'Assistente Ana',
-      scopes: ['transactions:write', 'transactions:read', 'reports:read', 'bills:read', 'bills:write'],
+      scopes: [
+        'transactions:write',
+        'transactions:read',
+        'reports:read',
+        'bills:read',
+        'bills:write',
+        'accounts:read',
+        'accounts:write',
+        'categories:read',
+        'categories:write',
+        'budgets:read',
+        'budgets:write',
+        'recurring:read',
+        'recurring:write',
+      ],
     })
   ).plaintext;
   memberReadOnlyKey = (await createApiKey(memberCtx, { name: 'Assistente Bia', scopes: ['transactions:read'] })).plaintext;
@@ -545,5 +568,193 @@ describe('contas a pagar: resumo, pendências e PATCH', () => {
     expect((await (await patch(overdueBillId, { status: 'canceled' })).json()).bill.status).toBe('canceled');
     expect((await patch(overdueBillId, { status: 'paid' })).status).toBe(409);
     expect((await patch('not-a-uuid', { status: 'paid' })).status).toBe(404);
+  });
+});
+
+describe('PATCH/DELETE /api/v1/lancamentos/{id}', () => {
+  it('edita e exclui (soft) um lançamento; outra carteira ⇒ 404', async () => {
+    const created = await (
+      await lancamentos.POST(
+        req('/lancamentos', {
+          method: 'POST',
+          key: ownerKey,
+          body: { type: 'expense', amount: '50.00', description: 'Mercado', idempotency_key: 'tx-edit-1' },
+        }),
+        noParams,
+      )
+    ).json();
+    const id = created.transaction.id as string;
+
+    const patch = (body: unknown, key = ownerKey) =>
+      lancamentoRoute.PATCH(req(`/lancamentos/${id}`, { method: 'PATCH', key, body }), { params: Promise.resolve({ id }) });
+
+    expect((await patch({ description: 'x' }, w2Key)).status).toBe(404);
+
+    const edited = await patch({ amount: '60.00', description: 'Mercado (editado)' });
+    expect(edited.status).toBe(200);
+    const editedBody = await edited.json();
+    expect(editedBody.transaction).toMatchObject({ amount_cents: 6000, description: 'Mercado (editado)' });
+
+    const del = await lancamentoRoute.DELETE(req(`/lancamentos/${id}`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(del.status).toBe(200);
+    expect((await del.json()).deleted).toBe(true);
+
+    const [row] = await db.select().from(transactions).where(eq(transactions.id, id));
+    expect(row!.deletedAt).not.toBeNull();
+
+    expect(
+      (await lancamentoRoute.DELETE(req(`/lancamentos/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) }))
+        .status,
+    ).toBe(404);
+  });
+});
+
+describe('GET/POST /api/v1/contas e PATCH/DELETE /api/v1/contas/{id}', () => {
+  it('cria, lista, edita e arquiva uma conta', async () => {
+    const created = await (
+      await contasRoute.POST(
+        req('/contas', { method: 'POST', key: ownerKey, body: { name: 'Caju', type: 'credit_card', credit_limit: '2000.00', closing_day: 5, due_day: 15 } }),
+        noParams,
+      )
+    ).json();
+    expect(created.account).toMatchObject({ name: 'Caju', type: 'credit_card', credit_limit_cents: 200000, closing_day: 5, due_day: 15 });
+    const id = created.account.id as string;
+
+    const list = await (await contasRoute.GET(req('/contas', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((a: { id: string }) => a.id === id)).toBe(true);
+
+    const patched = await (
+      await contaRoute.PATCH(req(`/contas/${id}`, { method: 'PATCH', key: ownerKey, body: { name: 'Caju Platinum' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.account.name).toBe('Caju Platinum');
+
+    const archived = await contaRoute.DELETE(req(`/contas/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) });
+    expect(archived.status).toBe(200);
+    expect((await contaRoute.DELETE(req(`/contas/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(409);
+    expect((await contaRoute.GET(req(`/contas/not-a-uuid`, { key: ownerKey }), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status).toBe(404);
+  });
+});
+
+describe('GET/POST /api/v1/categorias e PATCH/DELETE /api/v1/categorias/{id}', () => {
+  it('cria, lista, edita e arquiva uma categoria', async () => {
+    const created = await (
+      await categoriasRoute.POST(req('/categorias', { method: 'POST', key: ownerKey, body: { name: 'Pets', kind: 'expense' } }), noParams)
+    ).json();
+    expect(created.category).toMatchObject({ name: 'Pets', kind: 'expense' });
+    const id = created.category.id as string;
+
+    const list = await (await categoriasRoute.GET(req('/categorias?kind=expense', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((c: { id: string }) => c.id === id)).toBe(true);
+
+    const patched = await (
+      await categoriaRoute.PATCH(req(`/categorias/${id}`, { method: 'PATCH', key: ownerKey, body: { name: 'Pets e Vet' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.category.name).toBe('Pets e Vet');
+
+    const archived = await categoriaRoute.DELETE(req(`/categorias/${id}`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(archived.status).toBe(200);
+
+    // Categoria do sistema não pode ser arquivada.
+    const [sistema] = await db
+      .select()
+      .from(categories)
+      .where(and(eq(categories.walletId, w1.walletId), eq(categories.isSystem, true)));
+    expect(
+      (await categoriaRoute.DELETE(req(`/categorias/${sistema!.id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id: sistema!.id }) }))
+        .status,
+    ).toBe(409);
+  });
+});
+
+describe('GET/POST /api/v1/orcamentos e PATCH/DELETE /api/v1/orcamentos/{id}', () => {
+  it('cria, lista, edita e remove um orçamento', async () => {
+    const created = await (
+      await orcamentosRoute.POST(
+        req('/orcamentos', {
+          method: 'POST',
+          key: ownerKey,
+          body: { category_id: w1.mercadoId, limit: '800.00', month: `${todayIso().slice(0, 7)}-01` },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.budget).toMatchObject({ amount_cents: 80000 });
+    const id = created.budget.id as string;
+
+    const list = await (await orcamentosRoute.GET(req('/orcamentos', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((b: { id: string }) => b.id === id)).toBe(true);
+
+    const patched = await (
+      await orcamentoRoute.PATCH(req(`/orcamentos/${id}`, { method: 'PATCH', key: ownerKey, body: { limit: '900.00' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.budget.amount_cents).toBe(90000);
+
+    const deleted = await orcamentoRoute.DELETE(req(`/orcamentos/${id}`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(deleted.status).toBe(200);
+    expect((await orcamentoRoute.DELETE(req(`/orcamentos/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(
+      404,
+    );
+  });
+});
+
+describe('GET/POST /api/v1/recorrentes e PATCH /api/v1/recorrentes/{id}', () => {
+  it('cria, lista, edita e desativa/reativa uma regra recorrente', async () => {
+    const created = await (
+      await recorrentesRoute.POST(
+        req('/recorrentes', {
+          method: 'POST',
+          key: ownerKey,
+          body: {
+            account_id: w1.defaultAccountId,
+            category_id: w1.mercadoId,
+            type: 'expense',
+            amount: '120.00',
+            description: 'Assinatura',
+            frequency: 'monthly',
+            day_of_month: 10,
+            start_date: todayIso(),
+          },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.recurring_rule).toMatchObject({ description: 'Assinatura', amount_cents: 12000, active: true });
+    const id = created.recurring_rule.id as string;
+
+    const list = await (await recorrentesRoute.GET(req('/recorrentes', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((r: { id: string }) => r.id === id)).toBe(true);
+
+    const patched = await (
+      await recorrenteRoute.PATCH(req(`/recorrentes/${id}`, { method: 'PATCH', key: ownerKey, body: { amount: '150.00' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.recurring_rule.amount_cents).toBe(15000);
+
+    const deactivated = await (
+      await recorrenteRoute.PATCH(req(`/recorrentes/${id}`, { method: 'PATCH', key: ownerKey, body: { active: false } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(deactivated.recurring_rule.active).toBe(false);
+
+    const reactivated = await (
+      await recorrenteRoute.PATCH(req(`/recorrentes/${id}`, { method: 'PATCH', key: ownerKey, body: { active: true } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(reactivated.recurring_rule.active).toBe(true);
   });
 });

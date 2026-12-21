@@ -26,11 +26,19 @@ export type ApiKeyRow = {
 };
 
 const SCOPE_OPTIONS = [
-  { value: "transactions:write", label: "Lançar despesas/receitas", defaultChecked: true },
+  { value: "transactions:write", label: "Lançar, editar e excluir lançamentos", defaultChecked: true },
   { value: "transactions:read", label: "Consultar lançamentos", defaultChecked: true },
   { value: "reports:read", label: "Consultar resumos e orçamentos", defaultChecked: true },
   { value: "bills:read", label: "Consultar contas a pagar", defaultChecked: false },
-  { value: "bills:write", label: "Marcar contas a pagar como pagas", defaultChecked: false },
+  { value: "bills:write", label: "Criar e marcar contas a pagar como pagas", defaultChecked: false },
+  { value: "accounts:read", label: "Consultar contas e cartões", defaultChecked: false },
+  { value: "accounts:write", label: "Criar e editar contas e cartões", defaultChecked: false },
+  { value: "categories:read", label: "Consultar categorias", defaultChecked: false },
+  { value: "categories:write", label: "Criar e editar categorias", defaultChecked: false },
+  { value: "budgets:read", label: "Consultar orçamentos", defaultChecked: false },
+  { value: "budgets:write", label: "Criar e editar orçamentos", defaultChecked: false },
+  { value: "recurring:read", label: "Consultar lançamentos recorrentes", defaultChecked: false },
+  { value: "recurring:write", label: "Criar e editar lançamentos recorrentes", defaultChecked: false },
 ] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {

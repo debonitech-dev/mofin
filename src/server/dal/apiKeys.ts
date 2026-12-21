@@ -24,6 +24,14 @@ export const API_SCOPES = [
   'reports:read',
   'bills:read',
   'bills:write',
+  'accounts:read',
+  'accounts:write',
+  'categories:read',
+  'categories:write',
+  'budgets:read',
+  'budgets:write',
+  'recurring:read',
+  'recurring:write',
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];

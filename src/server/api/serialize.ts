@@ -1,7 +1,11 @@
 import 'server-only';
+import type { AccountWithBalance, FinancialAccount } from '@/server/dal/accounts';
 import type { ApiTransactionView, BudgetSnapshot } from '@/server/dal/apiV1';
 import type { BillView } from '@/server/dal/bills';
+import type { BudgetRow } from '@/server/dal/budgets';
+import type { Category } from '@/server/dal/categories';
 import type { PossibleDuplicate } from '@/server/dal/context';
+import type { RecurringRuleView } from '@/server/dal/recurring';
 import { diffDays, money } from './schemas';
 
 /** Formato JSON (snake_case) das entidades expostas pela API v1. */
@@ -59,5 +63,66 @@ export function serializeBill(b: BillView, today: string) {
     paid_transaction_id: b.paidTransactionId,
     paid_at: b.paidAt ? b.paidAt.toISOString() : null,
     recurrence_id: b.recurrenceId,
+  };
+}
+
+export function serializeAccount(a: FinancialAccount | AccountWithBalance) {
+  const balanceCents = 'balanceCents' in a ? a.balanceCents : a.initialBalanceCents;
+  return {
+    id: a.id,
+    name: a.name,
+    type: a.type,
+    currency: a.currency,
+    balance_cents: balanceCents,
+    balance: money(balanceCents).amount,
+    initial_balance_cents: a.initialBalanceCents,
+    credit_limit_cents: a.creditLimitCents,
+    closing_day: a.closingDay,
+    due_day: a.dueDay,
+    is_default: a.isDefault,
+    color: a.color,
+    icon: a.icon,
+    archived_at: a.archivedAt ? a.archivedAt.toISOString() : null,
+  };
+}
+
+export function serializeCategory(c: Category) {
+  return {
+    id: c.id,
+    name: c.name,
+    kind: c.kind,
+    parent_id: c.parentId,
+    color: c.color,
+    icon: c.icon,
+    is_system: c.isSystem,
+    archived_at: c.archivedAt ? c.archivedAt.toISOString() : null,
+  };
+}
+
+export function serializeBudgetRow(b: BudgetRow) {
+  return {
+    id: b.id,
+    category: { id: b.categoryId, name: b.categoryName },
+    ...money(b.limitCents),
+    month: b.month,
+    warn_threshold_pct: b.warnThresholdPct,
+  };
+}
+
+export function serializeRecurringRule(r: RecurringRuleView) {
+  return {
+    id: r.id,
+    account: { id: r.accountId, name: r.accountName },
+    category: r.categoryId ? { id: r.categoryId, name: r.categoryName } : null,
+    type: r.type,
+    ...money(r.amountCents),
+    description: r.description,
+    frequency: r.frequency,
+    interval: r.interval,
+    day_of_month: r.dayOfMonth,
+    start_date: r.startDate,
+    end_date: r.endDate,
+    next_occurrence: r.nextOccurrence,
+    active: r.active,
   };
 }

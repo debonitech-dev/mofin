@@ -65,12 +65,20 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | Escopo | Libera |
 |---|---|
 | `transactions:read` | `GET /lancamentos` |
-| `transactions:write` | `POST /lancamentos` |
+| `transactions:write` | `POST /lancamentos`, `PATCH /lancamentos/{id}`, `DELETE /lancamentos/{id}` |
 | `reports:read` | `GET /resumo` |
 | `bills:read` | `GET /pendencias`, `GET /bills` |
 | `bills:write` | `POST /bills`, `PATCH /bills/{id}` |
+| `accounts:read` | `GET /contas`, `GET /contas/{id}` |
+| `accounts:write` | `POST /contas`, `PATCH /contas/{id}`, `DELETE /contas/{id}` |
+| `categories:read` | `GET /categorias` |
+| `categories:write` | `POST /categorias`, `PATCH /categorias/{id}`, `DELETE /categorias/{id}` |
+| `budgets:read` | `GET /orcamentos` |
+| `budgets:write` | `POST /orcamentos`, `PATCH /orcamentos/{id}`, `DELETE /orcamentos/{id}` |
+| `recurring:read` | `GET /recorrentes` |
+| `recurring:write` | `POST /recorrentes`, `PATCH /recorrentes/{id}` |
 
-`GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`. `bills:read` e `bills:write` começam desmarcados. Membros, convites, chaves e importação não são acessíveis pela API.
+`GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites, chaves e importação de extrato não são acessíveis pela API.
 
 ### Paginação
 
@@ -410,6 +418,110 @@ curl -s -X PATCH https://<app>.vercel.app/api/v1/bills/7c1e0000-0000-4000-8000-0
 Resposta `200`: `{ "bill": { … status "paid", "paid_transaction_id": "…" }, "changed": true }`.
 
 Um ID inválido ou de outra carteira responde `404 not_found`.
+
+### PATCH /api/v1/lancamentos/{id}
+
+Escopo: `transactions:write`. Edita um lançamento manual ou de importação (transferências não podem ser editadas por aqui — respondem `409 not_editable`). Todos os campos são opcionais; envie só o que quer mudar.
+
+```json
+{ "amount": "60.00", "description": "Mercado (editado)", "category_id": "…", "account_id": "…", "occurred_on": "2026-12-20", "notes": "…" }
+```
+
+Resposta `200`: `{ "transaction": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### DELETE /api/v1/lancamentos/{id}
+
+Escopo: `transactions:write`. Soft delete — some das listagens e do saldo, mas não é removido do banco. Se o lançamento for uma perna de transferência, apaga as duas. Resposta `200`: `{ "deleted": true }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### GET /api/v1/contas
+
+Escopo: `accounts:read`. Lista contas/cartões da carteira com saldo calculado.
+
+Resposta `200`: `{ "data": [ { "id", "name", "type", "currency", "balance_cents", "balance", "initial_balance_cents", "credit_limit_cents", "closing_day", "due_day", "is_default", "color", "icon", "archived_at" } ], "count": 1 }`.
+
+### POST /api/v1/contas
+
+Escopo: `accounts:write`. Cria uma conta ou cartão.
+
+```json
+{ "name": "Nubank", "type": "credit_card", "credit_limit": "2000.00", "closing_day": 5, "due_day": 15 }
+```
+
+`type` ∈ `checking`, `savings`, `cash`, `credit_card`, `investment`, `other`. `initial_balance`/`initial_balance_cents` (um dos dois, aceita negativo) e `credit_limit`/`credit_limit_cents` seguem a convenção de `amount`/`amount_cents` de `/lancamentos`. Resposta `201`: `{ "account": { … } }`.
+
+### GET /api/v1/contas/{id}
+
+Escopo: `accounts:read`. Resposta `200`: `{ "account": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### PATCH /api/v1/contas/{id}
+
+Escopo: `accounts:write`. Mesmos campos de criação, todos opcionais (exceto `currency` que usa 3 letras). Resposta `200`: `{ "account": { … } }`.
+
+### DELETE /api/v1/contas/{id}
+
+Escopo: `accounts:write`. Arquivamento soft — mantém o histórico de lançamentos. Resposta `200`: `{ "archived": true }`. Já arquivada ⇒ `409 already_archived`.
+
+### GET /api/v1/categorias
+
+Escopo: `categories:read`. Query opcional `?kind=expense|income`. Resposta `200`: `{ "data": [ { "id", "name", "kind", "parent_id", "color", "icon", "is_system", "archived_at" } ], "count": 1 }`.
+
+### POST /api/v1/categorias
+
+Escopo: `categories:write`.
+
+```json
+{ "name": "Pets", "kind": "expense", "parent_id": "…", "color": "…", "icon": "…" }
+```
+
+`parent_id`, se informado, precisa ser uma categoria de primeiro nível do mesmo `kind` (só 1 nível de subcategoria). Resposta `201`: `{ "category": { … } }`.
+
+### PATCH /api/v1/categorias/{id}
+
+Escopo: `categories:write`. Categorias do sistema (`is_system: true`, ex.: "Outros") não podem ter nome/hierarquia alterados ⇒ `422 invalid_category`.
+
+### DELETE /api/v1/categorias/{id}
+
+Escopo: `categories:write`. Arquivamento soft — nunca exclusão (preserva lançamentos que apontam pra categoria). Categorias do sistema não podem ser arquivadas ⇒ `409 not_archivable`.
+
+### GET /api/v1/orcamentos
+
+Escopo: `budgets:read`. Lista orçamentos padrão (mensais) e overrides de mês específico. Resposta `200`: `{ "data": [ { "id", "category": { "id", "name" }, "amount_cents", "amount", "month", "warn_threshold_pct" } ], "count": 1 }`. `month: null` ⇒ orçamento padrão de todo mês.
+
+### POST /api/v1/orcamentos
+
+Escopo: `budgets:write`.
+
+```json
+{ "category_id": "…", "limit": "800.00", "month": "2026-12-01", "warn_threshold_pct": 80 }
+```
+
+`category_id` precisa ser uma categoria de despesa. `month` é opcional (1º dia do mês; omitido = orçamento padrão). Só um orçamento por categoria/mês ⇒ duplicata responde `422 invalid_budget`. Resposta `201`: `{ "budget": { … } }`.
+
+### PATCH /api/v1/orcamentos/{id}
+
+Escopo: `budgets:write`. Só `limit`/`limit_cents` e `warn_threshold_pct` — categoria e mês não mudam (crie outro orçamento em vez disso).
+
+### DELETE /api/v1/orcamentos/{id}
+
+Escopo: `budgets:write`. Remove de verdade (sem soft delete). Resposta `200`: `{ "deleted": true }`.
+
+### GET /api/v1/recorrentes
+
+Escopo: `recurring:read`. Lista regras de lançamento recorrente (ativas por padrão; `?include_inactive=true` traz todas). Resposta `200`: `{ "data": [ { "id", "account": { "id", "name" }, "category": { "id", "name" } | null, "type", "amount_cents", "amount", "description", "frequency", "interval", "day_of_month", "start_date", "end_date", "next_occurrence", "active" } ], "count": 1 }`.
+
+### POST /api/v1/recorrentes
+
+Escopo: `recurring:write`.
+
+```json
+{ "account_id": "…", "category_id": "…", "type": "expense", "amount": "120.00", "description": "Assinatura", "frequency": "monthly", "day_of_month": 10, "start_date": "2026-12-10", "end_date": null }
+```
+
+`frequency` ∈ `weekly`, `monthly`, `yearly`. `interval` (padrão 1, ex.: a cada 2 meses) e `day_of_month` (só relevante para `monthly`) são opcionais. A primeira ocorrência é sempre `start_date`; a materialização das ocorrências seguintes roda num cron diário, fora desta API. Resposta `201`: `{ "recurring_rule": { … } }`.
+
+### PATCH /api/v1/recorrentes/{id}
+
+Escopo: `recurring:write`. Edita qualquer campo da regra e/ou ativa/desativa com `{ "active": false }` / `{ "active": true }` — uma regra desativada para de gerar novas ocorrências, mas nunca é excluída. `start_date`/`next_occurrence` nunca mudam por aqui.
 
 ---
 

@@ -126,17 +126,40 @@ export type CreateLancamentoBody = z.infer<typeof createLancamentoSchema>;
  * Retorna `null` se inválido.
  */
 export function resolveAmountCents(body: Pick<CreateLancamentoBody, 'amount' | 'amount_cents'>): number | null {
+  return resolveAmountCentsValue(body.amount, body.amount_cents);
+}
+
+/** Versão genérica de `resolveAmountCents`, para endpoints fora de `/lancamentos`. */
+export function resolveAmountCentsValue(amount: string | undefined, amountCents: number | undefined): number | null {
   let cents: number;
-  if (body.amount_cents !== undefined) {
-    cents = body.amount_cents;
+  if (amountCents !== undefined) {
+    cents = amountCents;
   } else {
     try {
-      cents = parseBRL(body.amount ?? '');
+      cents = parseBRL(amount ?? '');
     } catch {
       return null;
     }
   }
   if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_AMOUNT_CENTS) return null;
+  return cents;
+}
+
+/** Igual a `resolveAmountCentsValue`, mas permite valores negativos (saldo inicial de conta). */
+export function resolveSignedAmountCentsValue(amount: string | undefined, amountCents: number | undefined): number | null {
+  let cents: number;
+  if (amountCents !== undefined) {
+    cents = amountCents;
+  } else if (amount !== undefined) {
+    try {
+      cents = parseBRL(amount);
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+  if (!Number.isSafeInteger(cents) || Math.abs(cents) > MAX_AMOUNT_CENTS) return null;
   return cents;
 }
 
@@ -238,6 +261,181 @@ export const patchBillSchema = z.discriminatedUnion('status', [
     .strict(),
   z.object({ status: z.literal('canceled') }).strict(),
 ]);
+
+// ---------------------------------------------------------------------------
+// Parâmetro de id genérico ({id} nas rotas dinâmicas)
+// ---------------------------------------------------------------------------
+
+export const idParamSchema = z.object({ id: z.uuid() });
+
+// ---------------------------------------------------------------------------
+// PATCH/DELETE /api/v1/lancamentos/{id}
+// ---------------------------------------------------------------------------
+
+export const patchLancamentoSchema = z
+  .object({
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    description: z.string().trim().min(1).max(200).optional(),
+    category_id: z.uuid().nullable().optional(),
+    account_id: z.uuid().optional(),
+    occurred_on: isoDateSchema.optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => !(v.amount !== undefined && v.amount_cents !== undefined), {
+    message: 'Informe no máximo um entre amount e amount_cents.',
+    path: ['amount'],
+  });
+
+// ---------------------------------------------------------------------------
+// GET/POST /api/v1/contas, PATCH/DELETE /api/v1/contas/{id}
+// ---------------------------------------------------------------------------
+
+export const ACCOUNT_TYPES = ['checking', 'savings', 'cash', 'credit_card', 'investment', 'other'] as const;
+
+export const createAccountSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    type: z.enum(ACCOUNT_TYPES),
+    currency: z.string().trim().length(3).optional(),
+    initial_balance: z.string().trim().min(1).max(32).optional(),
+    initial_balance_cents: z.number().int().optional(),
+    credit_limit: z.string().trim().min(1).max(32).optional(),
+    credit_limit_cents: z.number().int().optional(),
+    closing_day: z.number().int().min(1).max(31).optional(),
+    due_day: z.number().int().min(1).max(31).optional(),
+    is_default: z.boolean().optional(),
+    color: z.string().trim().max(32).optional(),
+    icon: z.string().trim().max(32).optional(),
+  })
+  .strict()
+  .refine((v) => !(v.initial_balance !== undefined && v.initial_balance_cents !== undefined), {
+    message: 'Informe no máximo um entre initial_balance e initial_balance_cents.',
+    path: ['initial_balance'],
+  })
+  .refine((v) => !(v.credit_limit !== undefined && v.credit_limit_cents !== undefined), {
+    message: 'Informe no máximo um entre credit_limit e credit_limit_cents.',
+    path: ['credit_limit'],
+  });
+
+export const patchAccountSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    type: z.enum(ACCOUNT_TYPES).optional(),
+    currency: z.string().trim().length(3).optional(),
+    credit_limit: z.string().trim().min(1).max(32).nullable().optional(),
+    credit_limit_cents: z.number().int().nullable().optional(),
+    closing_day: z.number().int().min(1).max(31).nullable().optional(),
+    due_day: z.number().int().min(1).max(31).nullable().optional(),
+    is_default: z.boolean().optional(),
+    color: z.string().trim().max(32).nullable().optional(),
+    icon: z.string().trim().max(32).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => !(v.credit_limit !== undefined && v.credit_limit_cents !== undefined), {
+    message: 'Informe no máximo um entre credit_limit e credit_limit_cents.',
+    path: ['credit_limit'],
+  });
+
+// ---------------------------------------------------------------------------
+// GET/POST /api/v1/categorias, PATCH/DELETE /api/v1/categorias/{id}
+// ---------------------------------------------------------------------------
+
+export const createCategorySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    kind: z.enum(['expense', 'income']),
+    parent_id: z.uuid().optional(),
+    color: z.string().trim().max(32).optional(),
+    icon: z.string().trim().max(32).optional(),
+  })
+  .strict();
+
+export const patchCategorySchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    parent_id: z.uuid().nullable().optional(),
+    color: z.string().trim().max(32).nullable().optional(),
+    icon: z.string().trim().max(32).nullable().optional(),
+  })
+  .strict();
+
+// ---------------------------------------------------------------------------
+// GET/POST /api/v1/orcamentos, PATCH/DELETE /api/v1/orcamentos/{id}
+// ---------------------------------------------------------------------------
+
+export const createBudgetSchema = z
+  .object({
+    category_id: z.uuid(),
+    limit: z.string().trim().min(1).max(32).optional(),
+    limit_cents: z.number().int().optional(),
+    month: isoDateSchema.optional(),
+    warn_threshold_pct: z.number().int().min(1).max(100).optional(),
+  })
+  .strict()
+  .refine((v) => (v.limit === undefined) !== (v.limit_cents === undefined), {
+    message: 'Informe exatamente um entre limit e limit_cents.',
+    path: ['limit'],
+  });
+
+export const patchBudgetSchema = z
+  .object({
+    limit: z.string().trim().min(1).max(32).optional(),
+    limit_cents: z.number().int().optional(),
+    warn_threshold_pct: z.number().int().min(1).max(100).optional(),
+  })
+  .strict()
+  .refine((v) => !(v.limit !== undefined && v.limit_cents !== undefined), {
+    message: 'Informe no máximo um entre limit e limit_cents.',
+    path: ['limit'],
+  });
+
+// ---------------------------------------------------------------------------
+// GET/POST /api/v1/recorrentes, PATCH /api/v1/recorrentes/{id}
+// ---------------------------------------------------------------------------
+
+export const RECURRING_FREQUENCIES = ['weekly', 'monthly', 'yearly'] as const;
+
+export const createRecurringRuleSchema = z
+  .object({
+    account_id: z.uuid(),
+    category_id: z.uuid().optional(),
+    type: z.enum(['expense', 'income']),
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    description: z.string().trim().min(1).max(200),
+    frequency: z.enum(RECURRING_FREQUENCIES),
+    interval: z.number().int().min(1).optional(),
+    day_of_month: z.number().int().min(1).max(31).optional(),
+    start_date: isoDateSchema,
+    end_date: isoDateSchema.optional(),
+  })
+  .strict()
+  .refine((v) => (v.amount === undefined) !== (v.amount_cents === undefined), {
+    message: 'Informe exatamente um entre amount e amount_cents.',
+    path: ['amount'],
+  });
+
+export const patchRecurringRuleSchema = z
+  .object({
+    account_id: z.uuid().optional(),
+    category_id: z.uuid().nullable().optional(),
+    type: z.enum(['expense', 'income']).optional(),
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    description: z.string().trim().min(1).max(200).optional(),
+    frequency: z.enum(RECURRING_FREQUENCIES).optional(),
+    interval: z.number().int().min(1).optional(),
+    day_of_month: z.number().int().min(1).max(31).nullable().optional(),
+    end_date: isoDateSchema.nullable().optional(),
+    active: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => !(v.amount !== undefined && v.amount_cents !== undefined), {
+    message: 'Informe no máximo um entre amount e amount_cents.',
+    path: ['amount'],
+  });
 
 // ---------------------------------------------------------------------------
 // Utilidades
