@@ -1,11 +1,13 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
+import { useActionState, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CATEGORY_COLORS } from '@/lib/category-colors';
+import { cn } from '@/lib/utils';
 import {
   createCategoryAction,
   updateCategoryAction,
@@ -17,6 +19,7 @@ export type CategoryFormValues = {
   name?: string;
   kind?: 'expense' | 'income';
   parentId?: string | null;
+  color?: string | null;
 };
 
 export type CategoryParentOption = { id: string; name: string };
@@ -36,6 +39,7 @@ export function CategoryForm({
   const isEdit = Boolean(defaultValues?.id);
   const action = isEdit ? updateCategoryAction : createCategoryAction;
   const [state, formAction, pending] = useActionState(action, initialState);
+  const [color, setColor] = useState(defaultValues?.color ?? CATEGORY_COLORS[0].value);
 
   useEffect(() => {
     if (state.status === 'ok') {
@@ -93,6 +97,27 @@ export function CategoryForm({
               </option>
             ))}
         </select>
+      </div>
+
+      <div className="space-y-1">
+        <Label>Cor</Label>
+        <input type="hidden" name="color" value={color} />
+        <div className="flex flex-wrap gap-2">
+          {CATEGORY_COLORS.map((swatch) => (
+            <button
+              key={swatch.value}
+              type="button"
+              aria-label={swatch.label}
+              aria-pressed={color === swatch.value}
+              onClick={() => setColor(swatch.value)}
+              className={cn(
+                'size-7 rounded-full ring-offset-2 ring-offset-background transition-transform',
+                color === swatch.value ? 'scale-110 ring-2 ring-foreground' : 'hover:scale-105'
+              )}
+              style={{ backgroundColor: swatch.value }}
+            />
+          ))}
+        </div>
       </div>
 
       {state.status === 'error' ? (

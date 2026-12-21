@@ -102,6 +102,11 @@ function CategoryRow({
   return (
     <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card p-3 text-sm">
       <div className="flex min-w-0 items-center gap-2">
+        <span
+          className="size-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: category.color ?? 'var(--muted-foreground)' }}
+          aria-hidden="true"
+        />
         <span className="truncate font-medium">{category.name}</span>
         {category.isSystem ? <Badge variant="outline">Sistema</Badge> : null}
       </div>
