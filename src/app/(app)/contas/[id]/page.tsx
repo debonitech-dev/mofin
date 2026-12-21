@@ -123,7 +123,7 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
                       t.type === 'expense'
                         ? 'text-destructive'
                         : t.type === 'income'
-                          ? 'text-primary'
+                          ? 'text-income'
                           : 'text-foreground'
                     }`}
                   >

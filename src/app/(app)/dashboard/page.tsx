@@ -195,7 +195,7 @@ export default async function DashboardPage({
                         t.type === 'expense'
                           ? 'text-destructive'
                           : t.type === 'income'
-                            ? 'text-primary'
+                            ? 'text-income'
                             : 'text-foreground'
                       }`}
                     >

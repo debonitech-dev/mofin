@@ -46,7 +46,7 @@ function Chart({ data, minWidthClassName }: { data: IncomeExpenseDatum[]; minWid
               formatter={(value) => formatBRL(Math.round(Number(value) * 100))}
               labelFormatter={(label) => String(label)}
             />
-            <Bar dataKey="incomeValue" name="Receitas" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="incomeValue" name="Receitas" fill="var(--income)" radius={[4, 4, 0, 0]} />
             <Bar dataKey="expenseValue" name="Despesas" fill="#ef4444" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>

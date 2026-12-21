@@ -193,7 +193,7 @@ export default async function LancamentosPage({
                     t.type === 'expense'
                       ? 'text-destructive'
                       : t.type === 'income'
-                        ? 'text-primary'
+                        ? 'text-income'
                         : 'text-foreground'
                   }`}
                 >

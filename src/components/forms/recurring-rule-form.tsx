@@ -88,7 +88,7 @@ export function RecurringRuleForm({
         </label>
         <label
           className={`flex cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium ${
-            type === 'income' ? 'border-primary bg-primary/10 text-primary' : 'border-border'
+            type === 'income' ? 'border-income bg-income/10 text-income' : 'border-border'
           }`}
         >
           <input

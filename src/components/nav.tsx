@@ -35,7 +35,7 @@ const primaryItems = [
 ] as const;
 
 const secondaryItems = [
-  { href: "/contas-a-pagar", label: "Contas a pagar", icon: Receipt },
+  { href: "/contas-a-pagar", label: "Contas a pagar", shortLabel: "A pagar", icon: Receipt },
 ] as const;
 
 const moreItems = [
@@ -60,7 +60,12 @@ function withMonth(href: string, mes: string | null) {
   return `${href}?mes=${mes}`;
 }
 
-type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
+type NavItem = {
+  href: string;
+  label: string;
+  shortLabel?: string;
+  icon: React.ComponentType<{ className?: string }>;
+};
 
 /** Folha "Mais opções" — conteúdo compartilhado entre a bottom nav (mobile) e o header (desktop). */
 function MoreMenuContent({ items, onNavigate }: { items: readonly NavItem[]; onNavigate?: () => void }) {
@@ -92,11 +97,13 @@ function MoreMenuContent({ items, onNavigate }: { items: readonly NavItem[]; onN
 function NavLink({
   href,
   label,
+  shortLabel,
   icon: Icon,
   active,
 }: {
   href: string;
   label: string;
+  shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   active: boolean;
 }) {
@@ -106,12 +113,12 @@ function NavLink({
       aria-label={label}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[0.6875rem] font-medium transition-colors duration-200",
+        "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[0.6875rem] font-medium transition-colors duration-200",
         active ? "text-primary" : "text-muted-foreground hover:text-foreground"
       )}
     >
       <Icon className={cn("size-5 transition-transform duration-200", active && "scale-110")} aria-hidden="true" />
-      <span>{label}</span>
+      <span className="max-w-full truncate">{shortLabel ?? label}</span>
     </Link>
   );
 }

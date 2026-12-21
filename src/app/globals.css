@@ -23,6 +23,8 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-income: var(--income);
+  --color-income-foreground: var(--income-foreground);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -83,6 +85,8 @@
   --chart-3: oklch(0.72 0.14 200);
   --chart-4: oklch(0.72 0.16 350);
   --chart-5: oklch(0.68 0.18 25);
+  --income: oklch(0.7 0.15 158);
+  --income-foreground: oklch(0.14 0.03 158);
   --radius: 0.75rem;
   --sidebar: oklch(0.2 0.04 262);
   --sidebar-foreground: oklch(0.89 0.012 262);
@@ -129,6 +133,8 @@
   --chart-3: oklch(0.76 0.13 200);
   --chart-4: oklch(0.76 0.15 350);
   --chart-5: oklch(0.72 0.18 25);
+  --income: oklch(0.74 0.15 158);
+  --income-foreground: oklch(0.14 0.03 158);
   --sidebar: oklch(0.12 0.03 262);
   --sidebar-foreground: oklch(0.91 0.01 262);
   --sidebar-primary: oklch(0.68 0.19 303);
