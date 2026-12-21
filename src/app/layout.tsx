@@ -2,6 +2,7 @@ import { SerwistProvider } from "@serwist/turbopack/react";
 import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Manrope } from "next/font/google";
 import { headers } from "next/headers";
+import { InstallPrompt } from "@/components/install-prompt";
 import "./globals.css";
 
 const manrope = Manrope({
@@ -82,6 +83,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <SerwistProvider swUrl="/serwist/sw.js" disable={process.env.NODE_ENV !== "production"}>
           {children}
         </SerwistProvider>
+        <InstallPrompt />
       </body>
     </html>
   );

@@ -1,26 +1,28 @@
-import { Landmark } from "lucide-react";
-import Link from "next/link";
+import Image from "next/image";
 import type { ReactNode } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
+import logo from "../../../public/brand/mofin-logo.png";
 
 /**
  * Shell das rotas públicas de autenticação (login, verificar, erro).
- * Cartão centralizado, sem bottom nav — ainda não há sessão/carteira.
+ * Logo + cartão centralizados na tela toda (min-h-dvh: min-h-full não tem
+ * base definida aqui e encolhe pro tamanho do conteúdo), sem bottom nav —
+ * ainda não há sessão/carteira.
  */
 export default function PublicLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="flex items-center justify-between px-4 py-4">
-        <Link href="/login" className="flex items-center gap-2 font-heading font-extrabold tracking-tight">
-          <span className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Landmark className="size-4" aria-hidden="true" />
-          </span>
-          Finanças
-        </Link>
+    <div className="flex min-h-dvh flex-col">
+      <header className="flex justify-end px-4 py-4">
         <ThemeToggle />
       </header>
-      <main className="flex flex-1 items-center justify-center px-4 pb-16">
+      <main className="flex flex-1 flex-col items-center justify-center gap-8 px-4 pb-16">
+        <Image
+          src={logo}
+          alt="Mofin"
+          priority
+          className="h-24 w-24 rounded-3xl shadow-elevated"
+        />
         <div className="w-full max-w-sm">{children}</div>
       </main>
     </div>
