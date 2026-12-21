@@ -34,14 +34,14 @@ const primaryItems = [
 ] as const;
 
 const secondaryItems = [
-  { href: "/orcamentos", label: "Orçamentos", icon: Wallet },
+  { href: "/contas-a-pagar", label: "Contas a pagar", icon: Receipt },
 ] as const;
 
 const moreItems = [
   { href: "/contas", label: "Contas e cartões", icon: Landmark },
   { href: "/categorias", label: "Categorias", icon: Tag },
   { href: "/recorrentes", label: "Recorrentes", icon: Repeat },
-  { href: "/contas-a-pagar", label: "Contas a pagar", icon: Receipt },
+  { href: "/orcamentos", label: "Orçamentos", icon: Wallet },
   { href: "/importar", label: "Importar extrato", icon: Upload },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
@@ -137,19 +137,14 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
         </div>
 
         {secondaryItems.map((item) => (
-          <div key={item.href} className="relative flex flex-1">
-            <NavLink {...item} active={isActive(pathname, item.href)} />
-            {item.href === "/orcamentos" && budgetBadge ? (
-              <span className="pointer-events-none absolute right-2 top-0.5">{budgetBadge}</span>
-            ) : null}
-          </div>
+          <NavLink key={item.href} {...item} active={isActive(pathname, item.href)} />
         ))}
 
         <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
           <DialogTrigger
             aria-label="Mais"
             className={cn(
-              "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[0.6875rem] font-medium transition-colors",
+              "relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[0.6875rem] font-medium transition-colors",
               moreOpen || moreItems.some((item) => isActive(pathname, item.href))
                 ? "text-primary"
                 : "text-muted-foreground hover:text-foreground"
@@ -157,6 +152,9 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
           >
             <MoreHorizontal className="size-5" aria-hidden="true" />
             <span>Mais</span>
+            {budgetBadge ? (
+              <span className="pointer-events-none absolute right-2 top-0.5">{budgetBadge}</span>
+            ) : null}
           </DialogTrigger>
           <DialogPopup aria-label="Mais opções">
             <DialogHeader>
