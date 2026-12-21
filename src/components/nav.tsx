@@ -50,6 +50,35 @@ function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === href : pathname.startsWith(href);
 }
 
+type NavItem = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
+
+/** Folha "Mais opções" — conteúdo compartilhado entre a bottom nav (mobile) e o header (desktop). */
+function MoreMenuContent({ items, onNavigate }: { items: readonly NavItem[]; onNavigate?: () => void }) {
+  const pathname = usePathname();
+  return (
+    <ul className="flex flex-col">
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <li key={item.href}>
+            <Link
+              href={item.href}
+              onClick={onNavigate}
+              className={cn(
+                "flex items-center gap-3 rounded-lg px-2 py-3 text-sm font-medium transition-colors hover:bg-muted",
+                isActive(pathname, item.href) && "text-primary"
+              )}
+            >
+              <Icon className="size-4.5" aria-hidden="true" />
+              {item.label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function NavLink({
   href,
   label,
@@ -135,26 +164,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
               <DialogCloseIcon />
             </DialogHeader>
             <Separator className="mb-2" />
-            <ul className="flex flex-col">
-              {moreItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      onClick={() => setMoreOpen(false)}
-                      className={cn(
-                        "flex items-center gap-3 rounded-lg px-2 py-3 text-sm font-medium transition-colors hover:bg-muted",
-                        isActive(pathname, item.href) && "text-primary"
-                      )}
-                    >
-                      <Icon className="size-4.5" aria-hidden="true" />
-                      {item.label}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+            <MoreMenuContent items={moreItems} onNavigate={() => setMoreOpen(false)} />
           </DialogPopup>
         </Dialog>
       </div>
@@ -162,10 +172,17 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
   );
 }
 
-/** Mesmas rotas da bottom nav, como abas horizontais — usada em md+. */
+/**
+ * Mesmas rotas da bottom nav, como abas horizontais — usada em md+. Só os
+ * itens primários/secundários viram abas diretas; o resto (6 rotas) fica
+ * atrás de "Mais", para não lotar o header e cortar botões em telas
+ * estreitas/laptops (o problema original: 8 abas + marca + tema não cabiam).
+ */
 export function TopTabs() {
   const pathname = usePathname();
-  const items = [...primaryItems, ...secondaryItems, ...moreItems];
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const items = [...primaryItems, ...secondaryItems];
+  const moreActive = moreItems.some((item) => isActive(pathname, item.href));
 
   return (
     <nav aria-label="Navegação principal" className="hidden items-center gap-1 md:flex">
@@ -189,6 +206,29 @@ export function TopTabs() {
           </Link>
         );
       })}
+
+      <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
+        <DialogTrigger
+          aria-label="Mais"
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+            moreOpen || moreActive
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          )}
+        >
+          <MoreHorizontal className="size-4" aria-hidden="true" />
+          Mais
+        </DialogTrigger>
+        <DialogPopup aria-label="Mais opções">
+          <DialogHeader>
+            <DialogTitle>Mais</DialogTitle>
+            <DialogCloseIcon />
+          </DialogHeader>
+          <Separator className="mb-2" />
+          <MoreMenuContent items={moreItems} onNavigate={() => setMoreOpen(false)} />
+        </DialogPopup>
+      </Dialog>
     </nav>
   );
 }
