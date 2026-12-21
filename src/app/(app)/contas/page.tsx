@@ -47,7 +47,7 @@ export default async function ContasPage() {
         {accounts.map((account) => (
           <li key={account.id}>
             <Link href={`/contas/${account.id}`} className="block">
-              <Card className="transition-colors hover:ring-foreground/20">
+              <Card className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-foreground/20">
                 <CardContent className="flex items-center justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center gap-2">

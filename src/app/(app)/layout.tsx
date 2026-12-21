@@ -28,7 +28,9 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
       <Suspense fallback={null}>
         <RecurringMaterializer />
       </Suspense>
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pt-4 pb-24 md:pb-10">{children}</main>
+      <main className="mx-auto w-full max-w-5xl flex-1 animate-in px-4 pt-4 pb-24 fade-in slide-in-from-bottom-1 duration-300 md:pb-10">
+        {children}
+      </main>
       <Suspense fallback={<div className="safe-bottom fixed inset-x-0 bottom-0 z-40 h-16 border-t border-border bg-card md:hidden" />}>
         <BottomNav budgetBadge={<BudgetNavBadge />} />
       </Suspense>

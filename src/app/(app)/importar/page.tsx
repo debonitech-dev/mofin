@@ -52,7 +52,7 @@ export default async function ImportarPage() {
               <li key={b.id}>
                 <Link
                   href={`/importar/${b.id}`}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm transition-colors hover:ring-1 hover:ring-foreground/20"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-1 hover:ring-foreground/20"
                 >
                   <span>
                     {formatDateTime(b.createdAt)} · {b.format.toUpperCase()} · {b.rowsTotal} linhas

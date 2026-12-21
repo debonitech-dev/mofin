@@ -121,7 +121,10 @@ export default async function DashboardPage({
       </div>
 
       <Link href="/contas-a-pagar" className="block">
-        <Card data-testid="dashboard-bills-card" className="transition-colors hover:ring-1 hover:ring-foreground/20">
+        <Card
+          data-testid="dashboard-bills-card"
+          className="transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-1 hover:ring-foreground/20"
+        >
           <CardHeader>
             <CardTitle>Contas a pagar no mês</CardTitle>
           </CardHeader>
@@ -177,7 +180,7 @@ export default async function DashboardPage({
                 <li key={t.id}>
                   <Link
                     href={`/lancamentos/${t.id}`}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm transition-colors hover:ring-1 hover:ring-foreground/20"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3 text-sm shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md hover:ring-1 hover:ring-foreground/20"
                   >
                     <div className="min-w-0 space-y-0.5">
                       <p className="truncate font-medium">{t.description}</p>

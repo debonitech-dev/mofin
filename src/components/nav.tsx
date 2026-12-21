@@ -96,11 +96,11 @@ function NavLink({
       aria-label={label}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[0.6875rem] font-medium transition-colors",
+        "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[0.6875rem] font-medium transition-colors duration-200",
         active ? "text-primary" : "text-muted-foreground hover:text-foreground"
       )}
     >
-      <Icon className={cn("size-5", active && "scale-105")} aria-hidden="true" />
+      <Icon className={cn("size-5 transition-transform duration-200", active && "scale-110")} aria-hidden="true" />
       <span>{label}</span>
     </Link>
   );
@@ -130,7 +130,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
           <Link
             href="/lancamentos/novo"
             aria-label="Novo lançamento"
-            className="-mt-5 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform active:scale-95"
+            className="-mt-5 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform duration-200 hover:scale-105 active:scale-95"
           >
             <Plus className="size-6" aria-hidden="true" />
           </Link>
@@ -195,7 +195,7 @@ export function TopTabs() {
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-200",
               active
                 ? "bg-accent text-accent-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -211,7 +211,7 @@ export function TopTabs() {
         <DialogTrigger
           aria-label="Mais"
           className={cn(
-            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors",
+            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors duration-200",
             moreOpen || moreActive
               ? "bg-accent text-accent-foreground"
               : "text-muted-foreground hover:bg-muted hover:text-foreground"
