@@ -11,7 +11,6 @@ const inputClass =
 const KIND_OPTIONS = [
   { value: "saving", label: "Poupança / juntar dinheiro" },
   { value: "travel", label: "Viagem" },
-  { value: "debt", label: "Quitar dívida" },
   { value: "other", label: "Outra" },
 ] as const;
 

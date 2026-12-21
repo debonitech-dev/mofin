@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { check, date, foreignKey, integer, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { categories } from './categories';
 import { debtAmortizationMode, debtStatus } from './enums';
@@ -14,8 +14,11 @@ import { wallets } from './wallets';
  * conta a pagar mensal gerada aqui, ou lançar manualmente na categoria da
  * dívida, têm o mesmo efeito no saldo).
  *
- * `monthlyAmountCents`/`boostAmountCents` nunca mudam sozinhos: a parcela
- * efetiva de cada mês (calculada em `dal/debts.ts`) é sempre
+ * Plano (mesma dualidade de `goals`): ou o usuário informa `targetDate`
+ * (prazo) e `monthlyAmountCents` é CALCULADO para zerar o saldo até lá, ou
+ * informa `monthlyAmountCents` (aporte fixo) e a data de quitação vira só
+ * uma projeção exibida (não armazenada) — `targetDate` fica `null` nesse
+ * modo. A parcela efetiva de cada mês (calculada em `dal/debts.ts`) é sempre
  * `min(saldo devedor, valor do plano para aquele mês)` — é esse clamp, não um
  * contador de parcelas, que faz o prazo encurtar sozinho quando o usuário
  * paga a mais (modo `reduce_term`, único implementado no v1).
@@ -30,6 +33,8 @@ export const debts = pgTable(
     name: text('name').notNull(),
     totalAmountCents: integer('total_amount_cents').notNull(),
     monthlyAmountCents: integer('monthly_amount_cents').notNull(),
+    /** Preenchido só no modo "por prazo" — no modo "por valor" é `null` (a data é só projetada). */
+    targetDate: date('target_date', { mode: 'string' }),
     /** Meses (1-12) com parcela reforçada (ex.: 13º salário). `null`/vazio = nenhum. */
     boostMonths: integer('boost_months').array(),
     /** Obrigatório quando `boostMonths` não é vazio. */

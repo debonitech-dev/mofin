@@ -18,7 +18,13 @@ import { createRateLimiter } from '@/server/security/ratelimit';
 const writeLimiter = createRateLimiter({ name: 'action-debts', limit: 60, window: '1 h', mode: 'fail-open' });
 
 const planFields = {
-  monthlyAmount: z.string().trim().min(1, 'Informe a parcela mensal.'),
+  /** "date" (prazo → sistema calcula a parcela) ou "amount" (parcela fixa → sistema projeta a quitação). */
+  planMode: z.enum(['date', 'amount']),
+  targetDate: z
+    .union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')])
+    .optional()
+    .transform((v) => (v ? v : null)),
+  monthlyAmount: z.string().trim().optional(),
   dueDay: z.coerce.number().int().min(1).max(31),
   boostMonths: z.array(z.coerce.number().int().min(1).max(12)).optional(),
   boostAmount: z.string().trim().optional(),
@@ -42,6 +48,23 @@ const updateSchema = z.object({
 
 export type DebtFormState = { status: 'idle' } | { status: 'error'; message: string } | { status: 'ok' };
 
+/** `planMode` decide qual dos dois (prazo vs. parcela fixa) vale; o outro é sempre `null` (ver `dal/debts.ts`). */
+function resolvePlan(data: {
+  planMode: 'date' | 'amount';
+  targetDate: string | null;
+  monthlyAmount?: string;
+}): { targetDate: string | null; monthlyAmountCents: number | null } | { error: string } {
+  if (data.planMode === 'amount') {
+    const raw = (data.monthlyAmount ?? '').trim();
+    if (!raw) return { error: 'Informe a parcela mensal.' };
+    const monthlyAmountCents = parseBRL(raw);
+    if (monthlyAmountCents <= 0) return { error: 'A parcela mensal precisa ser maior que zero.' };
+    return { targetDate: null, monthlyAmountCents };
+  }
+  if (!data.targetDate) return { error: 'Informe o prazo.' };
+  return { targetDate: data.targetDate, monthlyAmountCents: null };
+}
+
 function resolveBoost(
   boostMonths: number[] | undefined,
   boostAmountRaw: string | undefined,
@@ -60,6 +83,8 @@ export async function createDebtAction(_prev: DebtFormState, formData: FormData)
   const parsed = createSchema.safeParse({
     name: formData.get('name'),
     totalAmount: formData.get('totalAmount'),
+    planMode: formData.get('planMode'),
+    targetDate: formData.get('targetDate') ?? '',
     monthlyAmount: formData.get('monthlyAmount'),
     dueDay: formData.get('dueDay'),
     boostMonths: formData.getAll('boostMonths'),
@@ -67,6 +92,9 @@ export async function createDebtAction(_prev: DebtFormState, formData: FormData)
     accountId: formData.get('accountId') ?? '',
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
+
+  const plan = resolvePlan(parsed.data);
+  if ('error' in plan) return { status: 'error', message: plan.error };
 
   const boost = resolveBoost(parsed.data.boostMonths, parsed.data.boostAmount);
   if ('error' in boost) return { status: 'error', message: boost.error };
@@ -76,13 +104,12 @@ export async function createDebtAction(_prev: DebtFormState, formData: FormData)
 
   try {
     const totalAmountCents = parseBRL(parsed.data.totalAmount);
-    const monthlyAmountCents = parseBRL(parsed.data.monthlyAmount);
     if (totalAmountCents <= 0) return { status: 'error', message: 'O valor total precisa ser maior que zero.' };
-    if (monthlyAmountCents <= 0) return { status: 'error', message: 'A parcela mensal precisa ser maior que zero.' };
     await createDebt(ctx, {
       name: parsed.data.name,
       totalAmountCents,
-      monthlyAmountCents,
+      targetDate: plan.targetDate,
+      monthlyAmountCents: plan.monthlyAmountCents,
       dueDay: parsed.data.dueDay,
       boostMonths: boost.boostMonths,
       boostAmountCents: boost.boostAmountCents,
@@ -101,6 +128,8 @@ export async function updateDebtAction(_prev: DebtFormState, formData: FormData)
   const parsed = updateSchema.safeParse({
     id: formData.get('id'),
     name: formData.get('name'),
+    planMode: formData.get('planMode'),
+    targetDate: formData.get('targetDate') ?? '',
     monthlyAmount: formData.get('monthlyAmount'),
     dueDay: formData.get('dueDay'),
     boostMonths: formData.getAll('boostMonths'),
@@ -109,6 +138,9 @@ export async function updateDebtAction(_prev: DebtFormState, formData: FormData)
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
 
+  const plan = resolvePlan(parsed.data);
+  if ('error' in plan) return { status: 'error', message: plan.error };
+
   const boost = resolveBoost(parsed.data.boostMonths, parsed.data.boostAmount);
   if ('error' in boost) return { status: 'error', message: boost.error };
 
@@ -116,11 +148,10 @@ export async function updateDebtAction(_prev: DebtFormState, formData: FormData)
   if (!limited.success) return { status: 'error', message: 'Muitas tentativas. Tente novamente mais tarde.' };
 
   try {
-    const monthlyAmountCents = parseBRL(parsed.data.monthlyAmount);
-    if (monthlyAmountCents <= 0) return { status: 'error', message: 'A parcela mensal precisa ser maior que zero.' };
     await updateDebt(ctx, parsed.data.id, {
       name: parsed.data.name,
-      monthlyAmountCents,
+      targetDate: plan.targetDate,
+      monthlyAmountCents: plan.monthlyAmountCents,
       dueDay: parsed.data.dueDay,
       boostMonths: boost.boostMonths,
       boostAmountCents: boost.boostAmountCents,

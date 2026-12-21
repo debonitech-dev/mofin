@@ -71,6 +71,13 @@
       "when": 1797890753573,
       "tag": "0009_debts",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797892116961,
+      "tag": "0010_debts_target_date",
+      "breakpoints": true
     }
   ]
 }

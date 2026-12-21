@@ -44,6 +44,78 @@ function FormMessage({ state }: { state: DebtFormState }) {
   return null;
 }
 
+const PLAN_MODE_OPTIONS = [
+  { value: "date", label: "Por prazo (calculamos a parcela)" },
+  { value: "amount", label: "Por parcela fixa (calculamos a previsão de quitação)" },
+] as const;
+
+function PlanFields({
+  idPrefix,
+  defaultMode,
+  defaultTargetDate,
+  defaultMonthlyAmount,
+}: {
+  idPrefix: string;
+  defaultMode: "date" | "amount";
+  defaultTargetDate?: string;
+  defaultMonthlyAmount?: string;
+}) {
+  const [mode, setMode] = useState<"date" | "amount">(defaultMode);
+
+  return (
+    <div className="space-y-2">
+      <label htmlFor={`${idPrefix}-plan-mode`} className="block text-sm font-medium">
+        Plano de pagamento
+      </label>
+      <select
+        id={`${idPrefix}-plan-mode`}
+        name="planMode"
+        value={mode}
+        onChange={(e) => setMode(e.target.value as "date" | "amount")}
+        className={inputClass}
+      >
+        {PLAN_MODE_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+
+      {mode === "date" ? (
+        <div>
+          <label htmlFor={`${idPrefix}-target-date`} className="block text-xs text-muted-foreground">
+            Prazo para quitar
+          </label>
+          <input
+            id={`${idPrefix}-target-date`}
+            name="targetDate"
+            type="date"
+            required
+            defaultValue={defaultTargetDate}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">Calculamos a parcela mensal para zerar o saldo até essa data.</p>
+        </div>
+      ) : (
+        <div>
+          <label htmlFor={`${idPrefix}-monthly-amount`} className="block text-xs text-muted-foreground">
+            Parcela mensal
+          </label>
+          <input
+            id={`${idPrefix}-monthly-amount`}
+            name="monthlyAmount"
+            required
+            placeholder="R$ 0,00"
+            defaultValue={defaultMonthlyAmount}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">Calculamos a previsão de quitação a partir desse valor.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BoostFields({
   idPrefix,
   defaultBoostMonths,
@@ -115,12 +187,7 @@ export function NewDebtForm() {
         </label>
         <input id="debt-total" name="totalAmount" required placeholder="R$ 0,00" className={inputClass} />
       </div>
-      <div>
-        <label htmlFor="debt-monthly" className="block text-sm font-medium">
-          Parcela mensal
-        </label>
-        <input id="debt-monthly" name="monthlyAmount" required placeholder="R$ 0,00" className={inputClass} />
-      </div>
+      <PlanFields idPrefix="debt-new" defaultMode="date" />
       <div>
         <label htmlFor="debt-due-day" className="block text-sm font-medium">
           Dia do vencimento
@@ -146,8 +213,9 @@ export function EditDebtForm({
 }: {
   debt: {
     id: string;
-    name: string;
     monthlyAmountCents: number;
+    targetDate: string | null;
+    name: string;
     dueDay: number;
     boostMonths: number[] | null;
     boostAmountCents: number | null;
@@ -156,6 +224,8 @@ export function EditDebtForm({
 }) {
   const [state, action, pending] = useActionState<DebtFormState, FormData>(updateDebtAction, { status: "idle" });
   if (state.status === "ok") onDone();
+
+  const defaultMode: "date" | "amount" = debt.targetDate ? "date" : "amount";
 
   return (
     <form action={action} className="space-y-3 border-t border-border pt-3">
@@ -173,18 +243,15 @@ export function EditDebtForm({
           className={inputClass}
         />
       </div>
-      <div>
-        <label htmlFor={`edit-debt-monthly-${debt.id}`} className="block text-xs font-medium text-muted-foreground">
-          Parcela mensal
-        </label>
-        <input
-          id={`edit-debt-monthly-${debt.id}`}
-          name="monthlyAmount"
-          required
-          defaultValue={(debt.monthlyAmountCents / 100).toFixed(2)}
-          className={inputClass}
-        />
-      </div>
+      <PlanFields
+        idPrefix={`edit-debt-${debt.id}`}
+        defaultMode={defaultMode}
+        defaultTargetDate={debt.targetDate ?? undefined}
+        defaultMonthlyAmount={(debt.monthlyAmountCents / 100).toFixed(2)}
+      />
+      <p className="text-xs text-muted-foreground">
+        Mudar o prazo ou a parcela recalcula automaticamente o outro lado do plano, a partir do saldo devedor atual.
+      </p>
       <div>
         <label htmlFor={`edit-debt-due-${debt.id}`} className="block text-xs font-medium text-muted-foreground">
           Dia do vencimento
@@ -230,6 +297,7 @@ export function DebtItem({
     remainingCents: number;
     percentPaid: number;
     monthlyAmountCents: number;
+    targetDate: string | null;
     dueDay: number;
     boostMonths: number[] | null;
     boostAmountCents: number | null;
@@ -248,7 +316,11 @@ export function DebtItem({
           <p className="truncate font-medium">{debt.name}</p>
           <p className="text-xs text-muted-foreground">
             {paidOff ? "Quitada" : `Vencimento todo dia ${debt.dueDay}`}
-            {debt.projectedPayoffDate ? ` · previsão de quitar em ${formatDate(debt.projectedPayoffDate)}` : ""}
+            {debt.targetDate
+              ? ` · prazo ${formatDate(debt.targetDate)}`
+              : debt.projectedPayoffDate
+                ? ` · previsão de quitar em ${formatDate(debt.projectedPayoffDate)}`
+                : ""}
           </p>
         </div>
         {!paidOff ? (
@@ -283,6 +355,7 @@ export function DebtItem({
             id: debt.id,
             name: debt.name,
             monthlyAmountCents: debt.monthlyAmountCents,
+            targetDate: debt.targetDate,
             dueDay: debt.dueDay,
             boostMonths: debt.boostMonths,
             boostAmountCents: debt.boostAmountCents,

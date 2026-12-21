@@ -1,0 +1,1 @@
+ALTER TABLE "debts" ADD COLUMN "target_date" date;

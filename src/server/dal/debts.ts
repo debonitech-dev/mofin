@@ -1,5 +1,5 @@
 import 'server-only';
-import { addMonths, format, getMonth, lastDayOfMonth, parseISO, setDate } from 'date-fns';
+import { addMonths, differenceInCalendarMonths, format, getMonth, lastDayOfMonth, parseISO, setDate } from 'date-fns';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { todayInTz } from '@/lib/dates';
 import { bills, categories, debts, transactions } from '@/server/db/schema';
@@ -37,7 +37,9 @@ export interface DebtWithProgress extends Debt {
 export interface NewDebtInput {
   name: string;
   totalAmountCents: number;
-  monthlyAmountCents: number;
+  /** Exatamente um dos dois — o outro é calculado (mesma dualidade de `goals`). */
+  targetDate?: string | null;
+  monthlyAmountCents?: number | null;
   /** Meses (1-12) com parcela reforçada. */
   boostMonths?: number[] | null;
   boostAmountCents?: number | null;
@@ -47,7 +49,9 @@ export interface NewDebtInput {
 
 export interface DebtPatch {
   name?: string;
-  monthlyAmountCents?: number;
+  /** Mudar um recalcula o outro a partir do saldo devedor atual; informar os dois é erro. */
+  targetDate?: string | null;
+  monthlyAmountCents?: number | null;
   boostMonths?: number[] | null;
   boostAmountCents?: number | null;
   dueDay?: number;
@@ -60,22 +64,10 @@ function validateName(name: string): string {
   return trimmed;
 }
 
-function validatePlan(input: {
-  totalAmountCents: number;
-  monthlyAmountCents: number;
-  dueDay: number;
+function validateBoost(input: {
   boostMonths?: number[] | null;
   boostAmountCents?: number | null;
 }): { boostMonths: number[] | null; boostAmountCents: number | null } {
-  if (!Number.isSafeInteger(input.totalAmountCents) || input.totalAmountCents <= 0) {
-    throw new Error('O valor total da dívida precisa ser maior que zero.');
-  }
-  if (!Number.isSafeInteger(input.monthlyAmountCents) || input.monthlyAmountCents <= 0) {
-    throw new Error('A parcela mensal precisa ser maior que zero.');
-  }
-  if (!Number.isInteger(input.dueDay) || input.dueDay < 1 || input.dueDay > 31) {
-    throw new Error('O dia de vencimento precisa estar entre 1 e 31.');
-  }
   const boostMonths = (input.boostMonths ?? []).filter((m, i, arr) => arr.indexOf(m) === i);
   for (const m of boostMonths) {
     if (!Number.isInteger(m) || m < 1 || m > 12) throw new Error('Mês reforçado inválido.');
@@ -87,6 +79,42 @@ function validatePlan(input: {
     return { boostMonths, boostAmountCents: input.boostAmountCents! };
   }
   return { boostMonths: null, boostAmountCents: null };
+}
+
+function monthsUntil(targetDate: string): number {
+  const months = differenceInCalendarMonths(parseISO(targetDate), todayInTz());
+  return Math.max(1, months);
+}
+
+/** Parcela fixa necessária para zerar `remainingCents` até `targetDate` (modo "por prazo"). */
+function monthlyContributionFor(remainingCents: number, targetDate: string): number {
+  return Math.max(1, Math.ceil(remainingCents / monthsUntil(targetDate)));
+}
+
+/**
+ * Resolve o plano (prazo OU valor mensal, nunca os dois) a partir do saldo
+ * ainda em aberto. Usada tanto na criação (`remainingCents = totalAmountCents`)
+ * quanto na edição (`remainingCents = total − pago`).
+ */
+function resolvePlan(
+  plan: { targetDate?: string | null; monthlyAmountCents?: number | null },
+  remainingCents: number,
+): { targetDate: string | null; monthlyAmountCents: number } {
+  const hasTargetDate = plan.targetDate !== undefined && plan.targetDate !== null;
+  const hasMonthly = plan.monthlyAmountCents !== undefined && plan.monthlyAmountCents !== null;
+  if (hasTargetDate && hasMonthly) {
+    throw new Error('Escolha prazo OU parcela mensal fixa, não os dois.');
+  }
+  if (hasMonthly) {
+    if (!Number.isSafeInteger(plan.monthlyAmountCents) || plan.monthlyAmountCents! <= 0) {
+      throw new Error('A parcela mensal precisa ser maior que zero.');
+    }
+    return { targetDate: null, monthlyAmountCents: plan.monthlyAmountCents! };
+  }
+  if (hasTargetDate) {
+    return { targetDate: plan.targetDate!, monthlyAmountCents: monthlyContributionFor(remainingCents, plan.targetDate!) };
+  }
+  throw new Error('Escolha um prazo ou uma parcela mensal fixa.');
 }
 
 // ---------------------------------------------------------------------------
@@ -299,8 +327,15 @@ export async function getDebt(ctx: WalletContext, debtId: string): Promise<DebtW
 // ---------------------------------------------------------------------------
 
 export async function createDebt(ctx: WalletContext, input: NewDebtInput): Promise<Debt> {
+  if (!Number.isSafeInteger(input.totalAmountCents) || input.totalAmountCents <= 0) {
+    throw new Error('O valor total da dívida precisa ser maior que zero.');
+  }
+  if (!Number.isInteger(input.dueDay) || input.dueDay < 1 || input.dueDay > 31) {
+    throw new Error('O dia de vencimento precisa estar entre 1 e 31.');
+  }
   const name = validateName(input.name);
-  const { boostMonths, boostAmountCents } = validatePlan(input);
+  const { boostMonths, boostAmountCents } = validateBoost(input);
+  const { targetDate, monthlyAmountCents } = resolvePlan(input, input.totalAmountCents);
 
   return ctx.db.transaction(async (tx) => {
     const txCtx: WalletContext = { ...ctx, db: tx };
@@ -312,7 +347,8 @@ export async function createDebt(ctx: WalletContext, input: NewDebtInput): Promi
         walletId: ctx.walletId,
         name,
         totalAmountCents: input.totalAmountCents,
-        monthlyAmountCents: input.monthlyAmountCents,
+        monthlyAmountCents,
+        targetDate,
         boostMonths,
         boostAmountCents,
         dueDay: input.dueDay,
@@ -340,6 +376,10 @@ export async function createDebt(ctx: WalletContext, input: NewDebtInput): Promi
 }
 
 export async function updateDebt(ctx: WalletContext, debtId: string, patch: DebtPatch): Promise<Debt> {
+  if (patch.dueDay !== undefined && (!Number.isInteger(patch.dueDay) || patch.dueDay < 1 || patch.dueDay > 31)) {
+    throw new Error('O dia de vencimento precisa estar entre 1 e 31.');
+  }
+
   return ctx.db.transaction(async (tx) => {
     const txCtx: WalletContext = { ...ctx, db: tx };
     const [current] = await tx
@@ -350,25 +390,28 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
       .limit(1);
     if (!current) throw new Error('Dívida não encontrada.');
 
-    const merged = {
-      totalAmountCents: current.totalAmountCents,
-      monthlyAmountCents: patch.monthlyAmountCents ?? current.monthlyAmountCents,
-      dueDay: patch.dueDay ?? current.dueDay,
+    const paidBefore = await sumPaidByCategory(txCtx, [current.categoryId]);
+    const remaining = Math.max(0, current.totalAmountCents - (paidBefore.get(current.categoryId) ?? 0));
+
+    const planTouched = patch.targetDate !== undefined || patch.monthlyAmountCents !== undefined;
+    const { targetDate, monthlyAmountCents } = planTouched
+      ? resolvePlan(patch, remaining)
+      : { targetDate: current.targetDate, monthlyAmountCents: current.monthlyAmountCents };
+
+    const { boostMonths, boostAmountCents } = validateBoost({
       boostMonths: patch.boostMonths !== undefined ? patch.boostMonths : current.boostMonths,
       boostAmountCents: patch.boostAmountCents !== undefined ? patch.boostAmountCents : current.boostAmountCents,
-    };
-    const { boostMonths, boostAmountCents } = validatePlan(merged);
+    });
 
     const values: Partial<typeof debts.$inferInsert> = {
-      monthlyAmountCents: merged.monthlyAmountCents,
-      dueDay: merged.dueDay,
+      monthlyAmountCents,
+      targetDate,
+      dueDay: patch.dueDay ?? current.dueDay,
       boostMonths,
       boostAmountCents,
     };
     if (patch.name !== undefined) values.name = validateName(patch.name);
     if (patch.accountId !== undefined) values.accountId = patch.accountId;
-
-    const updated: Debt = { ...current, ...values };
 
     const [row] = await tx.update(debts).set(values).where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, debtId))).returning();
     if (!row) throw new Error('Dívida não encontrada.');
@@ -381,8 +424,6 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
       .where(and(eq(bills.walletId, ctx.walletId), eq(bills.debtId, debtId), eq(bills.status, 'pending')))
       .limit(1);
     if (pendingBill) {
-      const paid = await sumPaidByCategory(txCtx, [row.categoryId]);
-      const remaining = Math.max(0, row.totalAmountCents - (paid.get(row.categoryId) ?? 0));
       // Reposiciona só o DIA do vencimento pendente dentro do mesmo mês
       // (nunca pula um mês) quando o dia do vencimento mudou.
       const adjustedDueDate =
@@ -391,7 +432,7 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
       await tx.update(bills).set({ amountCents, dueDate: adjustedDueDate }).where(eq(bills.id, pendingBill.id));
     }
 
-    return updated;
+    return row;
   });
 }
 
