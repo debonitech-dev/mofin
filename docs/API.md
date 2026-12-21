@@ -81,8 +81,10 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `recurring:write` | `POST /recorrentes`, `PATCH /recorrentes/{id}` |
 | `goals:read` | `GET /metas`, `GET /metas/{id}` |
 | `goals:write` | `POST /metas`, `PATCH /metas/{id}`, `DELETE /metas/{id}` |
-| `debts:read` | `GET /dividas`, `GET /dividas/{id}` |
-| `debts:write` | `POST /dividas`, `PATCH /dividas/{id}`, `DELETE /dividas/{id}` |
+| `debts:read` | `GET /dividas`, `GET /dividas/{id}`, `GET /dividas/{id}/cronograma` |
+| `debts:write` | `POST /dividas`, `PATCH /dividas/{id}`, `DELETE /dividas/{id}`, `POST /dividas/{id}/pagamentos` |
+
+Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com `goals:read`/`goals:write` ganhou `debts:read`/`debts:write` automaticamente na migração — nenhuma chave em uso quebrou quando o recurso foi publicado. Para uma chave nova, marque os escopos de dívidas explicitamente.
 
 `GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites, chaves e importação de extrato não são acessíveis pela API.
 
@@ -570,7 +572,7 @@ Resposta `200`:
       "id": "…",
       "name": "Financiamento do carro",
       "status": "active",
-      "total": { "amount_cents": 3250000, "amount": "32500.00" },
+      "target": { "amount_cents": 3250000, "amount": "32500.00" },
       "paid": { "amount_cents": 80000, "amount": "800.00" },
       "remaining": { "amount_cents": 3170000, "amount": "31700.00" },
       "percent_paid": 2,
@@ -605,7 +607,7 @@ Escopo: `debts:write`. Cria a dívida, uma categoria de despesa dedicada a ela (
 | Campo | Obrigatório | Descrição |
 |---|---|---|
 | `name` | sim | Até 60 caracteres |
-| `total` ou `total_cents` | sim (um dos dois) | Valor total da dívida |
+| `target` ou `target_cents` | sim (um dos dois) | Valor total da dívida |
 | `due_day` | sim | Dia de vencimento, 1–31 (clampado ao último dia do mês quando ele é mais curto) |
 | `target_date` | um dos dois com `monthly_amount(_cents)` | Modo "por prazo": calculamos a parcela mensal para zerar o saldo até essa data |
 | `monthly_amount` ou `monthly_amount_cents` | um dos dois com `target_date` | Modo "por parcela fixa": calculamos a previsão de quitação |
@@ -619,7 +621,7 @@ curl -s -X POST https://<app>.vercel.app/api/v1/dividas \
   -H "Content-Type: application/json" \
   -d '{
     "name": "Financiamento do carro",
-    "total": "32500.00",
+    "target": "32500.00",
     "monthly_amount": "800.00",
     "due_day": 10,
     "boost_months": [12],
@@ -655,6 +657,38 @@ Resposta `200`: `{ "debt": { … } }`. ID inválido/de outra carteira ⇒ `404 n
 ### DELETE /api/v1/dividas/{id}
 
 Escopo: `debts:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a parcela pendente é cancelada. Já arquivada ⇒ `409 already_archived`.
+
+### POST /api/v1/dividas/{id}/pagamentos
+
+Escopo: `debts:write`. Registra um pagamento. Quando há parcela pendente, paga ESSA parcela — se o valor informado for diferente do previsto, a parcela é ajustada antes, o que já recalcula a próxima automaticamente (pagar mais encurta o prazo; pagar menos não quita a parcela, então pague o valor cheio para marcá-la como paga). Sem parcela pendente, lança direto na categoria da dívida e verifica se quitou.
+
+```bash
+curl -s -X POST https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-8000-000000000000/pagamentos \
+  -H "Authorization: Bearer $FIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "amount": "1000.00" }'
+```
+
+Resposta `201`: `{ "payment": { "transaction_id", "amount_cents", "paid_on" }, "debt": { … } }` (o mesmo formato de `GET /dividas/{id}`, já com saldo e próxima parcela recalculados). Dívida já quitada ⇒ `409 already_paid_off`.
+
+Editar ou excluir um pagamento é editar/excluir o lançamento em `PATCH`/`DELETE /api/v1/lancamentos/{id}` (ele é um lançamento normal na categoria da dívida) — o saldo é sempre recalculado ao vivo. A única ressalva: isso não reajusta sozinho o valor da parcela pendente já gerada; para isso, registre outro pagamento ou edite a dívida via `PATCH /dividas/{id}`.
+
+### GET /api/v1/dividas/{id}/cronograma
+
+Escopo: `debts:read`. Projeção mês a mês da parcela pendente até a quitação (considerando meses reforçados). Dívida quitada ou sem parcela gerada ⇒ lista vazia.
+
+Resposta `200`:
+
+```json
+{
+  "installments": [
+    { "due_date": "2027-01-10", "amount_cents": 80000, "amount": "800.00" },
+    { "due_date": "2027-02-10", "amount_cents": 80000, "amount": "800.00" }
+  ],
+  "payoff_date": "2027-02-10",
+  "installments_remaining": 2
+}
+```
 
 ---
 

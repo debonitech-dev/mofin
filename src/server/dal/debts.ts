@@ -163,23 +163,36 @@ export function installmentAmountFor(
   return Math.max(1, Math.min(remainingBeforeCents, planAmountFor(debt, dueDate)));
 }
 
+/** Simula o plano mês a mês a partir de `fromDueDate` até o saldo zerar (cada parcela: vencimento + valor). */
+export function simulateInstallments(
+  debt: Pick<Debt, 'monthlyAmountCents' | 'boostMonths' | 'boostAmountCents' | 'dueDay'>,
+  remainingCents: number,
+  fromDueDate: string,
+  cap = 1200,
+): { dueDate: string; amountCents: number }[] {
+  const out: { dueDate: string; amountCents: number }[] = [];
+  let remaining = remainingCents;
+  let dueDate = fromDueDate;
+  // Teto de segurança (100 anos de parcelas mensais) — nunca deveria ser atingido.
+  while (remaining > 0 && out.length < cap) {
+    const amountCents = installmentAmountFor(debt, dueDate, remaining);
+    out.push({ dueDate, amountCents });
+    remaining -= amountCents;
+    if (remaining <= 0) break;
+    dueDate = nextDebtDueDate(dueDate, debt.dueDay);
+  }
+  return out;
+}
+
 /** Simula o plano mês a mês a partir de `fromDueDate` até o saldo zerar. */
 function projectPayoff(
   debt: Pick<Debt, 'monthlyAmountCents' | 'boostMonths' | 'boostAmountCents' | 'dueDay'>,
   remainingCents: number,
   fromDueDate: string,
 ): { payoffDate: string; installmentsRemaining: number } {
-  let remaining = remainingCents;
-  let dueDate = fromDueDate;
-  let count = 0;
-  // Teto de segurança (100 anos de parcelas mensais) — nunca deveria ser atingido.
-  while (remaining > 0 && count < 1200) {
-    remaining -= installmentAmountFor(debt, dueDate, remaining);
-    count += 1;
-    if (remaining <= 0) break;
-    dueDate = nextDebtDueDate(dueDate, debt.dueDay);
-  }
-  return { payoffDate: dueDate, installmentsRemaining: count };
+  const schedule = simulateInstallments(debt, remainingCents, fromDueDate);
+  const last = schedule[schedule.length - 1];
+  return { payoffDate: last?.dueDate ?? fromDueDate, installmentsRemaining: schedule.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -259,6 +272,31 @@ async function pendingDebtBills(ctx: WalletContext, debtIds: string[]): Promise<
     if (r.debtId) out.set(r.debtId, { dueDate: r.dueDate, amountCents: r.amountCents });
   }
   return out;
+}
+
+/** Parcela pendente desta dívida, se houver (usada pela rota de pagamentos). */
+export async function getPendingDebtBill(ctx: WalletContext, debtId: string): Promise<{ id: string; dueDate: string; amountCents: number } | null> {
+  const [row] = await ctx.db
+    .select({ id: bills.id, dueDate: bills.dueDate, amountCents: bills.amountCents })
+    .from(bills)
+    .where(and(eq(bills.walletId, ctx.walletId), eq(bills.debtId, debtId), eq(bills.status, 'pending')))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Recalcula o saldo e marca a dívida como quitada se zerou — para o caminho
+ * de pagamento sem conta pendente (ex.: pagamento extra após a dívida já
+ * sem parcela gerada). Não mexe em `bills`.
+ */
+export async function recomputeDebtStatus(ctx: WalletContext, debtId: string): Promise<void> {
+  const [debt] = await ctx.db.select().from(debts).where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, debtId))).limit(1);
+  if (!debt) return;
+  const paid = await sumPaidByCategory(ctx, [debt.categoryId]);
+  const remaining = Math.max(0, debt.totalAmountCents - (paid.get(debt.categoryId) ?? 0));
+  if (remaining <= 0 && debt.status !== 'paid_off') {
+    await ctx.db.update(debts).set({ status: 'paid_off' }).where(eq(debts.id, debtId));
+  }
 }
 
 function withProgress(

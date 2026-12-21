@@ -132,7 +132,7 @@ export function serializeDebt(d: DebtWithProgress) {
     id: d.id,
     name: d.name,
     status: d.status,
-    total: money(d.totalAmountCents),
+    target: money(d.totalAmountCents),
     paid: money(d.paidAmountCents),
     remaining: money(d.remainingCents),
     percent_paid: d.percentPaid,

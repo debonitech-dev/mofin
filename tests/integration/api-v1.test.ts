@@ -28,6 +28,8 @@ const metasRoute = await import('@/app/api/v1/metas/route');
 const metaRoute = await import('@/app/api/v1/metas/[id]/route');
 const dividasRoute = await import('@/app/api/v1/dividas/route');
 const dividaRoute = await import('@/app/api/v1/dividas/[id]/route');
+const dividaPagamentosRoute = await import('@/app/api/v1/dividas/[id]/pagamentos/route');
+const dividaCronogramaRoute = await import('@/app/api/v1/dividas/[id]/cronograma/route');
 const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
@@ -874,7 +876,7 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
         req('/dividas', {
           method: 'POST',
           key: ownerKey,
-          body: { name: 'Financiamento do carro', total: '1000.00', monthly_amount: '200.00', due_day: 10 },
+          body: { name: 'Financiamento do carro', target: '1000.00', monthly_amount: '200.00', due_day: 10 },
         }),
         noParams,
       )
@@ -882,7 +884,7 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
     expect(created.debt).toMatchObject({
       name: 'Financiamento do carro',
       status: 'active',
-      total: { amount_cents: 100000 },
+      target: { amount_cents: 100000 },
       paid: { amount_cents: 0 },
       remaining: { amount_cents: 100000 },
       monthly_amount: { amount_cents: 20000 },
@@ -943,7 +945,7 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
           key: ownerKey,
           body: {
             name: '13º do empréstimo',
-            total: '1200.00',
+            target: '1200.00',
             target_date: addToIsoDate(todayIso(), { months: 6 }),
             due_day: 5,
             boost_months: [12],
@@ -961,7 +963,7 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
 
   it('rejeita plano ausente/duplicado e chave sem escopo', async () => {
     const noPlan = await dividasRoute.POST(
-      req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'X', total: '100.00', due_day: 1 } }),
+      req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'X', target: '100.00', due_day: 1 } }),
       noParams,
     );
     expect(noPlan.status).toBe(400);
@@ -970,7 +972,7 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
       req('/dividas', {
         method: 'POST',
         key: ownerKey,
-        body: { name: 'X', total: '100.00', due_day: 1, target_date: todayIso(), monthly_amount: '10.00' },
+        body: { name: 'X', target: '100.00', due_day: 1, target_date: todayIso(), monthly_amount: '10.00' },
       }),
       noParams,
     );
@@ -980,10 +982,63 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
       req('/dividas', {
         method: 'POST',
         key: memberReadOnlyKey,
-        body: { name: 'X', total: '100.00', monthly_amount: '10.00', due_day: 1 },
+        body: { name: 'X', target: '100.00', monthly_amount: '10.00', due_day: 1 },
       }),
       noParams,
     );
     expect(forbidden.status).toBe(403);
+  });
+
+  it('POST pagamentos paga a parcela pendente (com valor diferente) e GET cronograma projeta a quitação', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: ownerKey,
+          body: { name: 'Empréstimo pessoal', target: '900.00', monthly_amount: '300.00', due_day: 15 },
+        }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+
+    // Cronograma inicial: 3 parcelas de 300 até quitar.
+    const schedule = await (
+      await dividaCronogramaRoute.GET(req(`/dividas/${id}/cronograma`, { key: ownerKey }), { params: Promise.resolve({ id }) })
+    ).json();
+    expect(schedule.installments).toHaveLength(3);
+    expect(schedule.installments[0]).toMatchObject({ amount_cents: 30000 });
+
+    // Paga mais que o planejado: a parcela pendente é ajustada antes de pagar,
+    // o que recalcula a próxima (prazo encurta sozinho).
+    const paid = await (
+      await dividaPagamentosRoute.POST(
+        req(`/dividas/${id}/pagamentos`, { method: 'POST', key: ownerKey, body: { amount: '500.00' } }),
+        { params: Promise.resolve({ id }) },
+      )
+    ).json();
+    expect(paid.payment).toMatchObject({ amount_cents: 50000 });
+    expect(paid.debt.remaining).toMatchObject({ amount_cents: 40000 });
+    expect(paid.debt.next_installment).toMatchObject({ amount_cents: 30000 });
+
+    const scheduleAfter = await (
+      await dividaCronogramaRoute.GET(req(`/dividas/${id}/cronograma`, { key: ownerKey }), { params: Promise.resolve({ id }) })
+    ).json();
+    expect(scheduleAfter.installments).toHaveLength(2);
+
+    // Quita o restante: dívida vira paid_off e some da lista de pendências.
+    await dividaPagamentosRoute.POST(req(`/dividas/${id}/pagamentos`, { method: 'POST', key: ownerKey, body: { amount: '400.00' } }), {
+      params: Promise.resolve({ id }),
+    });
+    const final = await (
+      await dividaRoute.GET(req(`/dividas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })
+    ).json();
+    expect(final.debt).toMatchObject({ status: 'paid_off', remaining: { amount_cents: 0 }, next_installment: null });
+
+    const alreadyPaidOff = await dividaPagamentosRoute.POST(
+      req(`/dividas/${id}/pagamentos`, { method: 'POST', key: ownerKey, body: { amount: '10.00' } }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(alreadyPaidOff.status).toBe(409);
   });
 });

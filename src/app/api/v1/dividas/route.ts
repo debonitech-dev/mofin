@@ -19,8 +19,8 @@ export const POST = apiRoute('v1.dividas.create', 'debts:write', async (request,
   if (!parsed.success) return apiError(400, 'invalid_request', zodErrorMessage(parsed.error));
   const body = parsed.data;
 
-  const totalAmountCents = resolveAmountCentsValue(body.total, body.total_cents);
-  if (totalAmountCents === null) return apiError(400, 'invalid_amount', 'total inválido.');
+  const totalAmountCents = resolveAmountCentsValue(body.target, body.target_cents);
+  if (totalAmountCents === null) return apiError(400, 'invalid_amount', 'target inválido.');
 
   let monthlyAmountCents: number | null = null;
   if (body.monthly_amount !== undefined || body.monthly_amount_cents !== undefined) {

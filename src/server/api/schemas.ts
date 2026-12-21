@@ -504,8 +504,8 @@ const boostMonthSchema = z.number().int().min(1).max(12);
 export const createDebtSchema = z
   .object({
     name: z.string().trim().min(1).max(60),
-    total: z.string().trim().min(1).max(32).optional(),
-    total_cents: z.number().int().optional(),
+    target: z.string().trim().min(1).max(32).optional(),
+    target_cents: z.number().int().optional(),
     due_day: dueDaySchema,
     /** Modo "por prazo": calculamos a parcela mensal. Mutuamente exclusivo com monthly_amount(_cents). */
     target_date: isoDateSchema.optional(),
@@ -519,9 +519,9 @@ export const createDebtSchema = z
     account_id: z.uuid().optional(),
   })
   .strict()
-  .refine((v) => (v.total === undefined) !== (v.total_cents === undefined), {
-    message: 'Informe exatamente um entre total e total_cents.',
-    path: ['total'],
+  .refine((v) => (v.target === undefined) !== (v.target_cents === undefined), {
+    message: 'Informe exatamente um entre target e target_cents.',
+    path: ['target'],
   })
   .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {
     message: 'Informe no máximo um entre monthly_amount e monthly_amount_cents.',
@@ -561,6 +561,20 @@ export const patchDebtSchema = z
   .refine((v) => !(v.boost_amount !== undefined && v.boost_amount_cents !== undefined), {
     message: 'Informe no máximo um entre boost_amount e boost_amount_cents.',
     path: ['boost_amount'],
+  });
+
+/** POST /api/v1/dividas/{id}/pagamentos. */
+export const registerDebtPaymentSchema = z
+  .object({
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    paid_on: isoDateSchema.optional(),
+    account_id: z.uuid().optional(),
+  })
+  .strict()
+  .refine((v) => (v.amount === undefined) !== (v.amount_cents === undefined), {
+    message: 'Informe exatamente um entre amount e amount_cents.',
+    path: ['amount'],
   });
 
 // ---------------------------------------------------------------------------
