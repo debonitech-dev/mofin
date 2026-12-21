@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { tryNormalizeEmail, type SignInEligibility } from '@/server/auth/allowlist';
 import { getDb } from '@/server/db/client';
 import {
@@ -380,14 +380,14 @@ export async function listCreatedWallets(ctx: WalletContext): Promise<CreatedWal
     ctx.db
       .select({ walletId: users.walletId, count: sql<number>`count(*)::int` })
       .from(users)
-      .where(sql`${users.walletId} = ANY(${walletIds})`)
+      .where(inArray(users.walletId, walletIds))
       .groupBy(users.walletId),
     ctx.db
       .select({ walletId: walletInvitations.walletId, email: walletInvitations.email })
       .from(walletInvitations)
       .where(
         and(
-          sql`${walletInvitations.walletId} = ANY(${walletIds})`,
+          inArray(walletInvitations.walletId, walletIds),
           isNull(walletInvitations.acceptedAt),
           isNull(walletInvitations.revokedAt),
           gt(walletInvitations.expiresAt, sql`now()`),
