@@ -14,7 +14,8 @@ import { createRateLimiter } from '@/server/security/ratelimit';
 
 const writeLimiter = createRateLimiter({ name: 'action-goals', limit: 60, window: '1 h', mode: 'fail-open' });
 
-const GOAL_KINDS = ['saving', 'travel', 'debt', 'other'] as const satisfies readonly GoalKind[];
+/** "debt" existe no enum do banco (dados antigos) mas não é mais criável — esse caso de uso vive em `/dividas`. */
+const GOAL_KINDS = ['saving', 'travel', 'other'] as const satisfies readonly GoalKind[];
 
 const planFields = {
   /** "date" (prazo → sistema calcula o aporte) ou "amount" (aporte fixo → sistema projeta o prazo). Vazio = sem plano. */

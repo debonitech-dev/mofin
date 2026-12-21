@@ -5,6 +5,7 @@ import type { BillView } from '@/server/dal/bills';
 import type { BudgetRow } from '@/server/dal/budgets';
 import type { Category } from '@/server/dal/categories';
 import type { PossibleDuplicate } from '@/server/dal/context';
+import type { DebtWithProgress } from '@/server/dal/debts';
 import type { GoalWithProgress } from '@/server/dal/goals';
 import type { RecurringRuleView } from '@/server/dal/recurring';
 import { diffDays, money } from './schemas';
@@ -123,6 +124,32 @@ export function serializeGoal(g: GoalWithProgress) {
     category: { id: g.categoryId, name: g.categoryName },
     monthly_contribution: g.monthlyContributionCents !== null ? money(g.monthlyContributionCents) : null,
     archived_at: g.archivedAt ? g.archivedAt.toISOString() : null,
+  };
+}
+
+export function serializeDebt(d: DebtWithProgress) {
+  return {
+    id: d.id,
+    name: d.name,
+    status: d.status,
+    total: money(d.totalAmountCents),
+    paid: money(d.paidAmountCents),
+    remaining: money(d.remainingCents),
+    percent_paid: d.percentPaid,
+    monthly_amount: money(d.monthlyAmountCents),
+    target_date: d.targetDate,
+    due_day: d.dueDay,
+    boost_months: d.boostMonths ?? [],
+    boost_amount: d.boostAmountCents !== null ? money(d.boostAmountCents) : null,
+    amortization_mode: d.amortizationMode,
+    category: { id: d.categoryId, name: d.categoryName },
+    account_id: d.accountId,
+    next_installment:
+      d.nextDueDate !== null && d.nextAmountCents !== null
+        ? { due_date: d.nextDueDate, ...money(d.nextAmountCents) }
+        : null,
+    projected_payoff_date: d.projectedPayoffDate,
+    archived_at: d.archivedAt ? d.archivedAt.toISOString() : null,
   };
 }
 

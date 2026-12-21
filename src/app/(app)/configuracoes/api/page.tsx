@@ -1,5 +1,6 @@
-import { KeyRound } from "lucide-react";
+import { BookOpen, KeyRound } from "lucide-react";
 import { connection } from "next/server";
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { ApiKeysManager, ManagedWalletApiKeys, type ApiKeyRow, type ManagedWalletRow } from "@/components/forms/api-keys-manager";
@@ -24,6 +25,13 @@ export default function ConfiguracoesApiPage() {
           </p>
         </div>
       </header>
+      <Link
+        href="/configuracoes/api/docs"
+        className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 text-sm font-medium text-primary hover:bg-accent/50"
+      >
+        <BookOpen className="size-4" aria-hidden="true" />
+        Ver documentação da API
+      </Link>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando chaves…</p>}>
         <ApiKeysSection />
       </Suspense>

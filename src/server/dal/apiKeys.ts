@@ -34,6 +34,8 @@ export const API_SCOPES = [
   'recurring:write',
   'goals:read',
   'goals:write',
+  'debts:read',
+  'debts:write',
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];

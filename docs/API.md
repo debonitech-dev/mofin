@@ -81,6 +81,8 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `recurring:write` | `POST /recorrentes`, `PATCH /recorrentes/{id}` |
 | `goals:read` | `GET /metas`, `GET /metas/{id}` |
 | `goals:write` | `POST /metas`, `PATCH /metas/{id}`, `DELETE /metas/{id}` |
+| `debts:read` | `GET /dividas`, `GET /dividas/{id}` |
+| `debts:write` | `POST /dividas`, `PATCH /dividas/{id}`, `DELETE /dividas/{id}` |
 
 `GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites, chaves e importação de extrato não são acessíveis pela API.
 
@@ -529,7 +531,9 @@ Escopo: `recurring:write`. Edita qualquer campo da regra e/ou ativa/desativa com
 
 ### GET /api/v1/metas
 
-Escopo: `goals:read`. Lista metas ativas (viagem, poupança, quitar dívida) com progresso calculado. O progresso nunca é um saldo de conta: é sempre a soma dos lançamentos (receita e despesa) feitos em `/lancamentos` na categoria dedicada da meta — criar a meta não aloca nada automaticamente. Resposta `200`: `{ "data": [ { "id", "name", "kind", "target": { "amount_cents", "amount" }, "current": { "amount_cents", "amount" }, "progress_pct", "target_date", "category": { "id", "name" }, "monthly_contribution": { "amount_cents", "amount" } | null, "archived_at" } ], "count": 1 }`. `kind` ∈ `saving`, `travel`, `debt`, `other`. `monthly_contribution` é o valor da próxima parcela em `/api/v1/bills`, quando a meta tem `target_date`.
+Escopo: `goals:read`. Lista metas ativas (viagem, poupança, outras) com progresso calculado. O progresso nunca é um saldo de conta: é sempre a soma dos lançamentos (receita e despesa) feitos em `/lancamentos` na categoria dedicada da meta — criar a meta não aloca nada automaticamente. Resposta `200`: `{ "data": [ { "id", "name", "kind", "target": { "amount_cents", "amount" }, "current": { "amount_cents", "amount" }, "progress_pct", "target_date", "category": { "id", "name" }, "monthly_contribution": { "amount_cents", "amount" } | null, "archived_at" } ], "count": 1 }`. `kind` ∈ `saving`, `travel`, `other` (`debt` existe só em dados antigos; não é mais aceito na criação). `monthly_contribution` é o valor da próxima parcela em `/api/v1/bills`, quando a meta tem `target_date`.
+
+Para quitar uma dívida (financiamento, empréstimo), use o módulo de **Dívidas** (`/dividas`) em vez de uma meta — ele tem saldo devedor derivado, parcela que se recalcula sozinha e suporte a mês com parcela reforçada. Ainda não tem endpoints de API v1 dedicados.
 
 ### POST /api/v1/metas
 
@@ -552,6 +556,105 @@ Escopo: `goals:write`. Edita `name`, `kind`, `target`/`target_cents` e `target_d
 ### DELETE /api/v1/metas/{id}
 
 Escopo: `goals:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a conta a pagar pendente da série é cancelada. Já arquivada ⇒ `409 already_archived`.
+
+### GET /api/v1/dividas
+
+Escopo: `debts:read`. Lista dívidas ativas (financiamento, empréstimo) com saldo devedor calculado. O saldo nunca é armazenado: é sempre `total − soma dos lançamentos de despesa` (menos receita) na categoria dedicada da dívida — pagar a parcela gerada aqui, ou lançar manualmente na categoria, têm o mesmo efeito.
+
+Resposta `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": "…",
+      "name": "Financiamento do carro",
+      "status": "active",
+      "total": { "amount_cents": 3250000, "amount": "32500.00" },
+      "paid": { "amount_cents": 80000, "amount": "800.00" },
+      "remaining": { "amount_cents": 3170000, "amount": "31700.00" },
+      "percent_paid": 2,
+      "monthly_amount": { "amount_cents": 80000, "amount": "800.00" },
+      "target_date": null,
+      "due_day": 10,
+      "boost_months": [],
+      "boost_amount": null,
+      "amortization_mode": "reduce_term",
+      "category": { "id": "…", "name": "Financiamento do carro" },
+      "account_id": null,
+      "next_installment": { "due_date": "2027-01-10", "amount_cents": 80000, "amount": "800.00" },
+      "projected_payoff_date": "2030-05-10",
+      "archived_at": null
+    }
+  ],
+  "count": 1
+}
+```
+
+- `status`: `active` ou `paid_off` (vira `paid_off` sozinho quando o saldo zera).
+- `target_date` só é preenchido no modo "por prazo" — no modo "por parcela fixa" fica `null` e `projected_payoff_date` é só uma projeção simulando o plano mês a mês (considerando os meses reforçados).
+- `next_installment`: a parcela pendente gerada em `/api/v1/bills`. `null` quando a dívida está quitada.
+- `amortization_mode`: hoje só `reduce_term` (pagar a mais abate a última parcela e encurta o prazo sozinho; `reduce_installment` existe no enum mas ainda não é oferecido).
+
+### POST /api/v1/dividas
+
+Escopo: `debts:write`. Cria a dívida, uma categoria de despesa dedicada a ela (visível em `/lancamentos` normalmente) e já gera a primeira parcela em `/api/v1/bills`.
+
+**Corpo:**
+
+| Campo | Obrigatório | Descrição |
+|---|---|---|
+| `name` | sim | Até 60 caracteres |
+| `total` ou `total_cents` | sim (um dos dois) | Valor total da dívida |
+| `due_day` | sim | Dia de vencimento, 1–31 (clampado ao último dia do mês quando ele é mais curto) |
+| `target_date` | um dos dois com `monthly_amount(_cents)` | Modo "por prazo": calculamos a parcela mensal para zerar o saldo até essa data |
+| `monthly_amount` ou `monthly_amount_cents` | um dos dois com `target_date` | Modo "por parcela fixa": calculamos a previsão de quitação |
+| `boost_months` | não | Array de meses (1–12) com parcela reforçada, ex.: `[12]` para o 13º salário |
+| `boost_amount` ou `boost_amount_cents` | obrigatório se `boost_months` não for vazio | Valor da parcela nesses meses |
+| `account_id` | não | UUID da conta sugerida ao pagar a parcela |
+
+```bash
+curl -s -X POST https://<app>.vercel.app/api/v1/dividas \
+  -H "Authorization: Bearer $FIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Financiamento do carro",
+    "total": "32500.00",
+    "monthly_amount": "800.00",
+    "due_day": 10,
+    "boost_months": [12],
+    "boost_amount": "1600.00"
+  }'
+```
+
+Resposta `201`: `{ "debt": { … } }` (mesmo formato de `GET /dividas`).
+
+Erro de plano (nenhum ou os dois informados):
+
+```json
+{ "error": { "code": "invalid_request", "message": "target_date: Informe exatamente um entre target_date e monthly_amount(_cents)." } }
+```
+
+### GET /api/v1/dividas/{id}
+
+Escopo: `debts:read`. Resposta `200`: `{ "debt": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### PATCH /api/v1/dividas/{id}
+
+Escopo: `debts:write`. Edita qualquer campo; todos opcionais. A categoria dedicada não muda. `target_date` e `monthly_amount(_cents)` são mutuamente exclusivos — escolher um explicitamente recalcula o outro lado do plano **a partir do saldo devedor atual** (o que já foi pago nunca muda). `boost_months: []` remove o reforço. A parcela pendente (se houver) é recalculada com o plano novo.
+
+```bash
+curl -s -X PATCH https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-8000-000000000000 \
+  -H "Authorization: Bearer $FIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "monthly_amount": "1000.00" }'
+```
+
+Resposta `200`: `{ "debt": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
+
+### DELETE /api/v1/dividas/{id}
+
+Escopo: `debts:write`. Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos; a parcela pendente é cancelada. Já arquivada ⇒ `409 already_archived`.
 
 ---
 

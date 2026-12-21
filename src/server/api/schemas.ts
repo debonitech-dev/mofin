@@ -441,7 +441,8 @@ export const patchRecurringRuleSchema = z
 // GET/POST /api/v1/metas, PATCH/DELETE /api/v1/metas/{id}
 // ---------------------------------------------------------------------------
 
-export const GOAL_KINDS = ['saving', 'travel', 'debt', 'other'] as const;
+/** "debt" existe no enum do banco (dados antigos) mas não é mais criável — esse caso de uso vive em `/dividas`. */
+export const GOAL_KINDS = ['saving', 'travel', 'other'] as const;
 
 export const createGoalSchema = z
   .object({
@@ -491,6 +492,75 @@ export const patchGoalSchema = z
   .refine((v) => !(v.target_date !== undefined && (v.monthly_amount !== undefined || v.monthly_amount_cents !== undefined)), {
     message: 'Informe target_date OU monthly_amount(_cents), não os dois.',
     path: ['target_date'],
+  });
+
+// ---------------------------------------------------------------------------
+// GET/POST /api/v1/dividas, PATCH/DELETE /api/v1/dividas/{id}
+// ---------------------------------------------------------------------------
+
+const dueDaySchema = z.number().int().min(1).max(31);
+const boostMonthSchema = z.number().int().min(1).max(12);
+
+export const createDebtSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60),
+    total: z.string().trim().min(1).max(32).optional(),
+    total_cents: z.number().int().optional(),
+    due_day: dueDaySchema,
+    /** Modo "por prazo": calculamos a parcela mensal. Mutuamente exclusivo com monthly_amount(_cents). */
+    target_date: isoDateSchema.optional(),
+    /** Modo "por parcela fixa": calculamos a previsão de quitação. */
+    monthly_amount: z.string().trim().min(1).max(32).optional(),
+    monthly_amount_cents: z.number().int().optional(),
+    /** Meses (1-12) com parcela reforçada, ex.: 13º salário. */
+    boost_months: z.array(boostMonthSchema).max(12).optional(),
+    boost_amount: z.string().trim().min(1).max(32).optional(),
+    boost_amount_cents: z.number().int().optional(),
+    account_id: z.uuid().optional(),
+  })
+  .strict()
+  .refine((v) => (v.total === undefined) !== (v.total_cents === undefined), {
+    message: 'Informe exatamente um entre total e total_cents.',
+    path: ['total'],
+  })
+  .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre monthly_amount e monthly_amount_cents.',
+    path: ['monthly_amount'],
+  })
+  .refine((v) => (v.target_date !== undefined) !== (v.monthly_amount !== undefined || v.monthly_amount_cents !== undefined), {
+    message: 'Informe exatamente um entre target_date e monthly_amount(_cents).',
+    path: ['target_date'],
+  })
+  .refine((v) => !(v.boost_amount !== undefined && v.boost_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre boost_amount e boost_amount_cents.',
+    path: ['boost_amount'],
+  });
+
+export const patchDebtSchema = z
+  .object({
+    name: z.string().trim().min(1).max(60).optional(),
+    due_day: dueDaySchema.optional(),
+    target_date: isoDateSchema.nullable().optional(),
+    monthly_amount: z.string().trim().min(1).max(32).optional(),
+    monthly_amount_cents: z.number().int().optional(),
+    /** `[]` remove o reforço. */
+    boost_months: z.array(boostMonthSchema).max(12).optional(),
+    boost_amount: z.string().trim().min(1).max(32).optional(),
+    boost_amount_cents: z.number().int().optional(),
+    account_id: z.uuid().nullable().optional(),
+  })
+  .strict()
+  .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre monthly_amount e monthly_amount_cents.',
+    path: ['monthly_amount'],
+  })
+  .refine((v) => !(v.target_date !== undefined && (v.monthly_amount !== undefined || v.monthly_amount_cents !== undefined)), {
+    message: 'Informe target_date OU monthly_amount(_cents), não os dois.',
+    path: ['target_date'],
+  })
+  .refine((v) => !(v.boost_amount !== undefined && v.boost_amount_cents !== undefined), {
+    message: 'Informe no máximo um entre boost_amount e boost_amount_cents.',
+    path: ['boost_amount'],
   });
 
 // ---------------------------------------------------------------------------

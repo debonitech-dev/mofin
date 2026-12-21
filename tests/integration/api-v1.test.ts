@@ -26,6 +26,8 @@ const recorrentesRoute = await import('@/app/api/v1/recorrentes/route');
 const recorrenteRoute = await import('@/app/api/v1/recorrentes/[id]/route');
 const metasRoute = await import('@/app/api/v1/metas/route');
 const metaRoute = await import('@/app/api/v1/metas/[id]/route');
+const dividasRoute = await import('@/app/api/v1/dividas/route');
+const dividaRoute = await import('@/app/api/v1/dividas/[id]/route');
 const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
@@ -103,6 +105,8 @@ beforeAll(async () => {
         'recurring:write',
         'goals:read',
         'goals:write',
+        'debts:read',
+        'debts:write',
       ],
     })
   ).plaintext;
@@ -860,5 +864,126 @@ describe('GET/POST /api/v1/metas e GET/PATCH/DELETE /api/v1/metas/{id}', () => {
       await metaRoute.GET(req(`/metas/${created.goal.id}`, { key: ownerKey }), { params: Promise.resolve({ id: created.goal.id }) })
     ).json();
     expect(refreshed.goal.current.amount_cents).toBe(20000);
+  });
+});
+
+describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () => {
+  it('cria por parcela fixa, projeta a quitação, gera a conta mensal e paga-la abate o saldo', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: ownerKey,
+          body: { name: 'Financiamento do carro', total: '1000.00', monthly_amount: '200.00', due_day: 10 },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.debt).toMatchObject({
+      name: 'Financiamento do carro',
+      status: 'active',
+      total: { amount_cents: 100000 },
+      paid: { amount_cents: 0 },
+      remaining: { amount_cents: 100000 },
+      monthly_amount: { amount_cents: 20000 },
+      target_date: null,
+    });
+    expect(created.debt.next_installment).toMatchObject({ amount_cents: 20000 });
+    const id = created.debt.id as string;
+    const categoryId = created.debt.category.id as string;
+
+    const pending = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
+    const generatedBill = pending.data.find((b: { category: { id: string } | null }) => b.category?.id === categoryId);
+    expect(generatedBill).toMatchObject({ amount_cents: 20000 });
+
+    const paid = await (
+      await billRoute.PATCH(req(`/bills/${generatedBill.id}`, { method: 'PATCH', key: ownerKey, body: { status: 'paid' } }), {
+        params: Promise.resolve({ id: generatedBill.id }),
+      })
+    ).json();
+    expect(paid.bill.status).toBe('paid');
+
+    const refreshed = await (
+      await dividaRoute.GET(req(`/dividas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })
+    ).json();
+    expect(refreshed.debt).toMatchObject({ paid: { amount_cents: 20000 }, remaining: { amount_cents: 80000 }, percent_paid: 20 });
+    // Próxima parcela já foi gerada automaticamente, com o mesmo valor do plano.
+    expect(refreshed.debt.next_installment).toMatchObject({ amount_cents: 20000 });
+
+    const patched = await (
+      await dividaRoute.PATCH(req(`/dividas/${id}`, { method: 'PATCH', key: ownerKey, body: { monthly_amount: '400.00' } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.debt.monthly_amount.amount_cents).toBe(40000);
+    // Parcela pendente recalculada com o plano novo, nunca maior que o saldo.
+    expect(patched.debt.next_installment.amount_cents).toBe(40000);
+
+    const list = await (await dividasRoute.GET(req('/dividas', { key: ownerKey }), noParams)).json();
+    expect(list.data.some((d: { id: string }) => d.id === id)).toBe(true);
+
+    const archived = await dividaRoute.DELETE(req(`/dividas/${id}`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(archived.status).toBe(200);
+    expect(
+      (await dividaRoute.DELETE(req(`/dividas/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await dividaRoute.GET(req(`/dividas/not-a-uuid`, { key: ownerKey }), { params: Promise.resolve({ id: 'not-a-uuid' }) })).status,
+    ).toBe(404);
+  });
+
+  it('cria por prazo (calcula a parcela) e aceita meses com parcela reforçada', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: ownerKey,
+          body: {
+            name: '13º do empréstimo',
+            total: '1200.00',
+            target_date: addToIsoDate(todayIso(), { months: 6 }),
+            due_day: 5,
+            boost_months: [12],
+            boost_amount: '400.00',
+          },
+        }),
+        noParams,
+      )
+    ).json();
+    expect(created.debt.target_date).not.toBeNull();
+    expect(created.debt.monthly_amount).toMatchObject({ amount_cents: 20000 });
+    expect(created.debt.boost_months).toEqual([12]);
+    expect(created.debt.boost_amount).toMatchObject({ amount_cents: 40000 });
+  });
+
+  it('rejeita plano ausente/duplicado e chave sem escopo', async () => {
+    const noPlan = await dividasRoute.POST(
+      req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'X', total: '100.00', due_day: 1 } }),
+      noParams,
+    );
+    expect(noPlan.status).toBe(400);
+
+    const bothPlans = await dividasRoute.POST(
+      req('/dividas', {
+        method: 'POST',
+        key: ownerKey,
+        body: { name: 'X', total: '100.00', due_day: 1, target_date: todayIso(), monthly_amount: '10.00' },
+      }),
+      noParams,
+    );
+    expect(bothPlans.status).toBe(400);
+
+    const forbidden = await dividasRoute.POST(
+      req('/dividas', {
+        method: 'POST',
+        key: memberReadOnlyKey,
+        body: { name: 'X', total: '100.00', monthly_amount: '10.00', due_day: 1 },
+      }),
+      noParams,
+    );
+    expect(forbidden.status).toBe(403);
   });
 });
