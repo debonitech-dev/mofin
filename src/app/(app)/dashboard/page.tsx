@@ -6,6 +6,7 @@ import { CategoryDonutChart } from '@/components/dashboard/category-donut-chart'
 import { IncomeExpenseBarChart } from '@/components/dashboard/income-expense-bar-chart';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatBRL } from '@/lib/money';
+import { getBillTotals } from '@/server/dal/bills';
 import { requireWalletContext } from '@/server/dal/context';
 import {
   getBudgetProgress,
@@ -14,6 +15,7 @@ import {
   getWalletBalanceSummary,
 } from '@/server/dal/reports';
 import { listTransactions } from '@/server/dal/transactions';
+import { monthEndIso, todayIso } from '@/server/api/schemas';
 
 const RECENT_LIMIT = 8;
 
@@ -58,13 +60,14 @@ export default async function DashboardPage({
 
   const ctx = await requireWalletContext();
 
-  const [balance, categoryBreakdown, monthlyIncomeExpense, budgetProgress, recent] =
+  const [balance, categoryBreakdown, monthlyIncomeExpense, budgetProgress, recent, billTotals] =
     await Promise.all([
       getWalletBalanceSummary(ctx),
       getCategoryBreakdown(ctx, month),
       getMonthlyIncomeExpense(ctx, { reference: month }),
       getBudgetProgress(ctx, month),
       listTransactions(ctx, { limit: RECENT_LIMIT }),
+      getBillTotals(ctx, { from: `${month}-01`, to: monthEndIso(`${month}-01`), today: todayIso() }),
     ]);
 
   return (
@@ -116,6 +119,23 @@ export default async function DashboardPage({
           </Card>
         ))}
       </div>
+
+      <Link href="/contas-a-pagar" className="block">
+        <Card data-testid="dashboard-bills-card" className="transition-colors hover:ring-1 hover:ring-foreground/20">
+          <CardHeader>
+            <CardTitle>Contas a pagar no mês</CardTitle>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-2">
+            <p className="font-mono text-xl font-semibold">{formatBRL(billTotals.pendingCents)}</p>
+            <p className="text-sm text-muted-foreground">
+              {billTotals.pendingCount} pendente{billTotals.pendingCount === 1 ? '' : 's'}
+              {billTotals.overdueCount > 0
+                ? ` · ${billTotals.overdueCount} vencida${billTotals.overdueCount === 1 ? '' : 's'}`
+                : ''}
+            </p>
+          </CardContent>
+        </Card>
+      </Link>
 
       <Card>
         <CardHeader>

@@ -129,6 +129,8 @@ export interface ListBillsFilter {
   today: string;
   /** Vencimento até esta data (inclusive) — ex.: "próximos N dias" já resolvido pelo chamador. */
   dueUntil?: string;
+  /** Vencimento a partir desta data (inclusive) — ex.: visão mês a mês (`/contas-a-pagar`). */
+  dueFrom?: string;
   limit?: number;
 }
 
@@ -148,6 +150,7 @@ export async function listBills(ctx: WalletContext, filter: ListBillsFilter): Pr
         eq(bills.walletId, ctx.walletId),
         statusFilter,
         filter.dueUntil ? lte(bills.dueDate, filter.dueUntil) : undefined,
+        filter.dueFrom ? gte(bills.dueDate, filter.dueFrom) : undefined,
       ),
     )
     .orderBy(asc(bills.dueDate), asc(bills.createdAt))

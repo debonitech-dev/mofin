@@ -18,20 +18,21 @@ function formatMonthTick(month: string): string {
     .replace('.', '');
 }
 
-/** Barras receitas x despesas dos últimos 12 meses (client-side, dados já calculados no servidor). */
-export function IncomeExpenseBarChart({ data }: { data: IncomeExpenseDatum[] }) {
-  const chartData = data.map((d) => ({
+function toChartData(data: IncomeExpenseDatum[]) {
+  return data.map((d) => ({
     ...d,
     monthLabel: formatMonthTick(d.month),
     incomeValue: d.incomeCents / 100,
     expenseValue: d.expenseCents / 100,
   }));
+}
 
+function Chart({ data, minWidthClassName }: { data: IncomeExpenseDatum[]; minWidthClassName: string }) {
   return (
-    <div data-testid="dashboard-income-expense-bars" className="h-64 w-full overflow-x-auto">
-      <div className="h-full min-w-[480px]">
+    <div className="h-64 w-full overflow-x-auto">
+      <div className={`h-full ${minWidthClassName}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          <BarChart data={toChartData(data)} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="monthLabel" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
             <YAxis
@@ -49,6 +50,29 @@ export function IncomeExpenseBarChart({ data }: { data: IncomeExpenseDatum[] }) 
             <Bar dataKey="expenseValue" name="Despesas" fill="#ef4444" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Barras receitas x despesas (client-side, dados já calculados no servidor).
+ * No mobile mostra só os últimos 6 meses (12 meses não cabem com rótulos
+ * legíveis numa tela estreita); no desktop mantém os 12 meses completos.
+ * As duas versões usam o mesmo `data` (os últimos 12 meses) — a escolha é só
+ * de CSS (`sm:hidden`/`hidden sm:block`), sem depender de media query em JS,
+ * que divergiria entre o HTML do servidor e a hidratação no cliente.
+ */
+export function IncomeExpenseBarChart({ data }: { data: IncomeExpenseDatum[] }) {
+  const mobileData = data.slice(-6);
+
+  return (
+    <div data-testid="dashboard-income-expense-bars">
+      <div className="sm:hidden">
+        <Chart data={mobileData} minWidthClassName="min-w-[280px]" />
+      </div>
+      <div className="hidden sm:block">
+        <Chart data={data} minWidthClassName="min-w-[480px]" />
       </div>
     </div>
   );
