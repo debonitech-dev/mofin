@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 
 export const metadata: Metadata = { title: "Política de Privacidade" };
+
+// Permite que a rota bloqueie a navegação (não é prerenderizável: precisa
+// do nonce do CSP por requisição — ver nota abaixo).
+export const instant = false;
 
 /**
  * Página pública exigida pelo Google OAuth para publicar a tela de
@@ -8,7 +13,11 @@ export const metadata: Metadata = { title: "Política de Privacidade" };
  * pessoal/familiar, sem cadastro público — esta página descreve o
  * tratamento de dados real do app.
  */
-export default function PrivacyPolicyPage() {
+export default async function PrivacyPolicyPage() {
+  // Ver nota em `(public)/login/page.tsx`: precisa ser dinâmica para o nonce
+  // do CSP (gerado por requisição em proxy.ts) bater com o HTML servido.
+  await connection();
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-12">
       <article className="space-y-6 text-sm leading-relaxed">
