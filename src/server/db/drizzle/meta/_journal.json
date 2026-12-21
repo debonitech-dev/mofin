@@ -22,6 +22,13 @@
       "when": 1797856816003,
       "tag": "0002_bill_recurrences",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797863612591,
+      "tag": "0003_linked_wallets",
+      "breakpoints": true
     }
   ]
 }

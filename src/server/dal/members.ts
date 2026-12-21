@@ -71,7 +71,7 @@ export async function acceptPendingInvitation(userId: string, db: Database = get
     if (!email) return false;
 
     const [invitation] = await tx
-      .select({ id: walletInvitations.id, walletId: walletInvitations.walletId })
+      .select({ id: walletInvitations.id, walletId: walletInvitations.walletId, role: walletInvitations.role })
       .from(walletInvitations)
       .where(pendingInvitation(email))
       .orderBy(desc(walletInvitations.createdAt))
@@ -79,7 +79,7 @@ export async function acceptPendingInvitation(userId: string, db: Database = get
       .limit(1);
     if (!invitation) return false;
 
-    await tx.update(users).set({ walletId: invitation.walletId, role: 'member' }).where(eq(users.id, userId));
+    await tx.update(users).set({ walletId: invitation.walletId, role: invitation.role }).where(eq(users.id, userId));
     await tx
       .update(walletInvitations)
       .set({ acceptedAt: sql`now()` })
@@ -309,4 +309,98 @@ export async function removeMember(ctx: WalletContext, targetUserId: string): Pr
       .where(and(eq(apiKeys.userId, targetUserId), eq(apiKeys.walletId, ctx.walletId), isNull(apiKeys.revokedAt)));
     return 'removed';
   });
+}
+
+// ---------------------------------------------------------------------------
+// Carteiras vinculadas (§4.4.5): um owner cria uma carteira independente para
+// outra família (ex.: pais) sem entrar nela — o convidado é quem vira owner.
+// ---------------------------------------------------------------------------
+
+export type CreateLinkedWalletResult = { kind: 'created'; walletId: string } | { kind: 'invalid-email' } | { kind: 'already-member' } | { kind: 'forbidden' };
+
+/**
+ * Cria uma carteira nova e independente (categorias padrão + conta "Carteira")
+ * e convida `ownerEmail` como `owner` dela. Quem cria não vira membro: só
+ * quem aceitar o convite entra. Só owners podem criar (defesa em profundidade;
+ * a Server Action também checa).
+ */
+export async function createLinkedWallet(ctx: WalletContext, name: string, rawOwnerEmail: string): Promise<CreateLinkedWalletResult> {
+  if (ctx.role !== 'owner') return { kind: 'forbidden' };
+  const email = tryNormalizeEmail(rawOwnerEmail);
+  if (!email) return { kind: 'invalid-email' };
+
+  return ctx.db.transaction(async (tx) => {
+    const [existingMember] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, email), sql`${users.walletId} IS NOT NULL`))
+      .limit(1);
+    if (existingMember) return { kind: 'already-member' };
+
+    const [wallet] = await tx.insert(wallets).values({ name, createdByUserId: ctx.userId }).returning({ id: wallets.id });
+    if (!wallet) throw new Error('Failed to create linked wallet');
+
+    await seedDefaultCategories(tx, wallet.id);
+    await tx.insert(financialAccounts).values({ walletId: wallet.id, name: 'Carteira', type: 'cash', isDefault: true });
+
+    await tx
+      .update(walletInvitations)
+      .set({ revokedAt: sql`now()` })
+      .where(and(eq(walletInvitations.walletId, wallet.id), eq(walletInvitations.email, email), isNull(walletInvitations.acceptedAt), isNull(walletInvitations.revokedAt)));
+    await tx.insert(walletInvitations).values({
+      walletId: wallet.id,
+      email,
+      role: 'owner',
+      invitedByUserId: ctx.userId,
+      expiresAt: sql`now() + make_interval(days => ${INVITATION_TTL_DAYS})`,
+    });
+
+    return { kind: 'created', walletId: wallet.id };
+  });
+}
+
+export interface CreatedWallet {
+  id: string;
+  name: string;
+  memberCount: number;
+  pendingInvitationEmail: string | null;
+}
+
+/** Carteiras vinculadas que `ctx.userId` criou (excluindo a própria carteira dele). */
+export async function listCreatedWallets(ctx: WalletContext): Promise<CreatedWallet[]> {
+  const createdWallets = await ctx.db
+    .select({ id: wallets.id, name: wallets.name })
+    .from(wallets)
+    .where(and(eq(wallets.createdByUserId, ctx.userId), sql`${wallets.id} != ${ctx.walletId}`))
+    .orderBy(desc(wallets.createdAt));
+  if (createdWallets.length === 0) return [];
+
+  const walletIds = createdWallets.map((w) => w.id);
+  const [members, pending] = await Promise.all([
+    ctx.db
+      .select({ walletId: users.walletId, count: sql<number>`count(*)::int` })
+      .from(users)
+      .where(sql`${users.walletId} = ANY(${walletIds})`)
+      .groupBy(users.walletId),
+    ctx.db
+      .select({ walletId: walletInvitations.walletId, email: walletInvitations.email })
+      .from(walletInvitations)
+      .where(
+        and(
+          sql`${walletInvitations.walletId} = ANY(${walletIds})`,
+          isNull(walletInvitations.acceptedAt),
+          isNull(walletInvitations.revokedAt),
+          gt(walletInvitations.expiresAt, sql`now()`),
+        ),
+      ),
+  ]);
+  const memberCountByWallet = new Map(members.map((m) => [m.walletId, m.count]));
+  const pendingByWallet = new Map(pending.map((p) => [p.walletId, p.email]));
+
+  return createdWallets.map((w) => ({
+    id: w.id,
+    name: w.name,
+    memberCount: memberCountByWallet.get(w.id) ?? 0,
+    pendingInvitationEmail: pendingByWallet.get(w.id) ?? null,
+  }));
 }

@@ -3,12 +3,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { InviteMemberForm } from "@/components/forms/member-forms";
+import { CreateLinkedWalletForm, InviteMemberForm } from "@/components/forms/member-forms";
 import { Button } from "@/components/ui/button";
 import { signOutAction } from "@/server/actions/auth";
 import { removeMemberAction, revokeInvitationAction } from "@/server/actions/members";
 import { requireWalletContext } from "@/server/dal/context";
-import { listMembers, listPendingInvitations } from "@/server/dal/members";
+import { listCreatedWallets, listMembers, listPendingInvitations } from "@/server/dal/members";
 
 export const metadata: Metadata = { title: "Configurações" };
 
@@ -18,9 +18,10 @@ const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZo
 async function MembersSection() {
   const ctx = await requireWalletContext();
   const isOwner = ctx.role === "owner";
-  const [members, invitations] = await Promise.all([
+  const [members, invitations, createdWallets] = await Promise.all([
     listMembers(ctx),
     isOwner ? listPendingInvitations(ctx) : Promise.resolve([]),
+    isOwner ? listCreatedWallets(ctx) : Promise.resolve([]),
   ]);
 
   return (
@@ -73,6 +74,33 @@ async function MembersSection() {
           ) : (
             <p className="text-sm text-muted-foreground">Nenhum convite pendente.</p>
           )}
+        </section>
+      ) : null}
+
+      {isOwner ? (
+        <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+          <div>
+            <h2 className="font-semibold">Criar carteira para outra família</h2>
+            <p className="text-sm text-muted-foreground">
+              Crie uma carteira separada e independente — útil para seus pais ou outra família controlarem as
+              finanças deles sem ver ou misturar com a sua. Você não entra nela: quem aceitar o convite vira o dono.
+            </p>
+          </div>
+          <CreateLinkedWalletForm />
+          {createdWallets.length > 0 ? (
+            <ul className="divide-y divide-border">
+              {createdWallets.map((w) => (
+                <li key={w.id} className="py-2">
+                  <p className="truncate text-sm font-medium">{w.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {w.pendingInvitationEmail
+                      ? `Convite pendente: ${w.pendingInvitationEmail}`
+                      : `${w.memberCount} ${w.memberCount === 1 ? "membro" : "membros"}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </section>
       ) : null}
     </div>

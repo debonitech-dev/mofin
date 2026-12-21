@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   acceptInvitationAction,
+  createLinkedWalletAction,
   createWalletAction,
   inviteMemberAction,
   type MemberFormState,
@@ -61,6 +62,46 @@ export function AcceptInvitationForm() {
       <FormMessage state={state} />
       <Button type="submit" size="lg" className="w-full" disabled={pending}>
         {pending ? "Entrando…" : "Aceitar convite"}
+      </Button>
+    </form>
+  );
+}
+
+export function CreateLinkedWalletForm() {
+  const [state, action, pending] = useActionState(createLinkedWalletAction, undefined);
+  return (
+    <form action={action} className="space-y-3">
+      <div>
+        <label htmlFor="linked-wallet-name" className="block text-sm font-medium">
+          Nome da carteira
+        </label>
+        <input
+          id="linked-wallet-name"
+          name="name"
+          required
+          maxLength={60}
+          defaultValue="Carteira dos pais"
+          className={inputClass}
+        />
+      </div>
+      <div>
+        <label htmlFor="linked-wallet-email" className="block text-sm font-medium">
+          E-mail de quem vai ser o dono dela
+        </label>
+        <input
+          id="linked-wallet-email"
+          name="email"
+          type="email"
+          required
+          maxLength={254}
+          autoComplete="off"
+          className={inputClass}
+          placeholder="pessoa@exemplo.com"
+        />
+      </div>
+      <FormMessage state={state} />
+      <Button type="submit" size="lg" className="w-full" disabled={pending}>
+        {pending ? "Criando…" : "Criar carteira separada"}
       </Button>
     </form>
   );

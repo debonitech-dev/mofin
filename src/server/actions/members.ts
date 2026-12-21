@@ -8,6 +8,7 @@ import { requireWalletContext } from '@/server/dal/context';
 import {
   acceptPendingInvitation,
   createBootstrapWallet,
+  createLinkedWallet,
   inviteMember,
   removeMember,
   revokeInvitation,
@@ -68,6 +69,27 @@ export async function inviteMemberAction(_prev: MemberFormState, formData: FormD
       return { error: 'Esse e-mail já participa de uma carteira.' };
     case 'forbidden':
       return { error: 'Apenas o dono da carteira pode convidar.' };
+  }
+}
+
+/** Cria uma carteira independente para outra família (§4.4.5) e convida o dono dela. */
+export async function createLinkedWalletAction(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const ctx = await requireWalletContext();
+  const name = z.string().trim().min(1).max(60).safeParse(formData.get('name'));
+  if (!name.success) return { error: 'Dê um nome à carteira (até 60 caracteres).' };
+
+  const result = await createLinkedWallet(ctx, name.data, String(formData.get('email') ?? ''));
+  switch (result.kind) {
+    case 'created':
+      logger.info({ event: 'linked_wallet_created', walletId: result.walletId, createdByUserId: ctx.userId });
+      revalidatePath('/configuracoes');
+      return { notice: 'Carteira criada. Avise a pessoa para entrar com esse e-mail — o convite vale por 7 dias.' };
+    case 'invalid-email':
+      return { error: 'Informe um e-mail válido.' };
+    case 'already-member':
+      return { error: 'Esse e-mail já participa de uma carteira.' };
+    case 'forbidden':
+      return { error: 'Apenas o dono de uma carteira pode criar outra.' };
   }
 }
 
