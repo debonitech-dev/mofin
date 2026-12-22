@@ -239,7 +239,6 @@ describe('dal/transactions — verificação inversa de duplicidade (§5.4)', ()
         occurredOn: '2026-10-10',
         description: 'COMPRA CARTAO PADARIA 1234',
         source: 'import_ofx',
-        fitid: 'FIT-INV-1',
       })
       .returning();
 
@@ -335,7 +334,6 @@ describe('dal/transactions — verificação inversa de duplicidade (§5.4)', ()
         occurredOn: '2026-08-10',
         description: 'COMPRA PADARIA',
         source: 'import_ofx',
-        fitid: 'FIT-MERGE-1',
       })
       .returning();
     const created = await createTransaction(ctx, {
@@ -354,7 +352,6 @@ describe('dal/transactions — verificação inversa de duplicidade (§5.4)', ()
     expect(kept.id).toBe(imported!.id);
     expect(kept.categoryId).toBe(category.id);
     expect(kept.notes).toBe('café da manhã');
-    expect(kept.fitid).toBe('FIT-MERGE-1');
     expect(await getTransaction(ctx, created.id)).toBeNull();
     expect(await getTransaction(ctx, imported!.id)).not.toBeNull();
   });

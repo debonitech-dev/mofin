@@ -1,26 +1,11 @@
 import { sql } from 'drizzle-orm';
-import {
-  bigint,
-  boolean,
-  char,
-  check,
-  date,
-  foreignKey,
-  index,
-  pgTable,
-  text,
-  timestamp,
-  unique,
-  uniqueIndex,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, date, foreignKey, index, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { apiKeys } from './apiKeys';
 import { users } from './auth';
 import { categories } from './categories';
 import { transactionSource, transactionType } from './enums';
 import { financialAccounts } from './financialAccounts';
-import { importBatches } from './importBatches';
 import { recurringRules } from './recurringRules';
 import { wallets } from './wallets';
 
@@ -51,13 +36,6 @@ export const transactions = pgTable(
     apiKeyId: uuid('api_key_id'),
     /** Idempotency-Key do WhatsApp. */
     externalId: text('external_id'),
-    /** OFX FITID. */
-    fitid: text('fitid'),
-    /** Hash CSV (§5.1). */
-    importFingerprint: char('import_fingerprint', { length: 64 }),
-    importBatchId: uuid('import_batch_id'),
-    /** Manual/WhatsApp confirmado por extrato. */
-    reconciledAt: timestamp('reconciled_at', { withTimezone: true }),
     /** Conta não informada (usou a conta padrão). */
     accountInferred: boolean('account_inferred').notNull().default(false),
     recurringRuleId: uuid('recurring_rule_id'),
@@ -92,33 +70,21 @@ export const transactions = pgTable(
       foreignColumns: [recurringRules.walletId, recurringRules.id],
     }),
     foreignKey({
-      name: 'transactions_import_batch_fk',
-      columns: [t.walletId, t.importBatchId],
-      foreignColumns: [importBatches.walletId, importBatches.id],
-    }),
-    foreignKey({
       name: 'transactions_api_key_fk',
       columns: [t.walletId, t.apiKeyId],
       foreignColumns: [apiKeys.walletId, apiKeys.id],
     }),
 
-    // Camada 1 de dedup (§5.1). CORRIGIDO (review B1): todos levam
-    // "AND deleted_at IS NULL" para que reimportar após "Desfazer importação"
-    // (soft-delete) volte a inserir as linhas.
+    // Idempotência (§5.1): "AND deleted_at IS NULL" para que reativar após
+    // soft-delete permita reinserir.
     uniqueIndex('transactions_source_external_id_uq')
       .on(t.walletId, t.source, t.externalId)
       .where(sql`${t.externalId} IS NOT NULL AND ${t.deletedAt} IS NULL`),
-    uniqueIndex('transactions_account_fitid_uq')
-      .on(t.accountId, t.fitid)
-      .where(sql`${t.fitid} IS NOT NULL AND ${t.deletedAt} IS NULL`),
-    uniqueIndex('transactions_account_fingerprint_uq')
-      .on(t.accountId, t.importFingerprint)
-      .where(sql`${t.importFingerprint} IS NOT NULL AND ${t.deletedAt} IS NULL`),
     uniqueIndex('transactions_recurring_occurrence_uq')
       .on(t.recurringRuleId, t.recurringOccurrence)
       .where(sql`${t.recurringRuleId} IS NOT NULL AND ${t.deletedAt} IS NULL`),
 
-    // Necessária p/ FKs compostas import_rows.matched_transaction_id e bills.paid_transaction_id.
+    // Necessária p/ FK composta bills.paid_transaction_id.
     unique('transactions_wallet_id_id_uq').on(t.walletId, t.id),
 
     index('transactions_wallet_occurred_idx').on(t.walletId, t.occurredOn.desc()),

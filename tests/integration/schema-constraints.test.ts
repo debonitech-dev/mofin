@@ -1,18 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { and, eq, isNull } from 'drizzle-orm';
-import {
-  apiKeys,
-  bills,
-  budgets,
-  categories,
-  financialAccounts,
-  importBatches,
-  importRows,
-  recurringRules,
-  transactions,
-  users,
-  wallets,
-} from '@/server/db/schema';
+import { eq } from 'drizzle-orm';
+import { apiKeys, bills, budgets, categories, financialAccounts, recurringRules, transactions, users, wallets } from '@/server/db/schema';
 import { DEFAULT_CATEGORIES, normalizeCategoryName, seedDefaultCategories } from '@/server/db/seed/categories';
 import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
 
@@ -109,7 +97,7 @@ describe('FKs compostas (isolamento entre carteiras no banco)', () => {
     expect(withoutCategory?.categoryId).toBeNull();
   });
 
-  it('não permite recurring_rule, import_batch e api_key de outra carteira em transactions', async () => {
+  it('não permite recurring_rule e api_key de outra carteira em transactions', async () => {
     const a = await createWalletFixture();
     const b = await createWalletFixture();
     const [ruleB] = await db
@@ -124,16 +112,6 @@ describe('FKs compostas (isolamento entre carteiras no banco)', () => {
         frequency: 'monthly',
         startDate: '2026-01-01',
         nextOccurrence: '2027-01-01',
-      })
-      .returning();
-    const [batchB] = await db
-      .insert(importBatches)
-      .values({
-        walletId: b.walletId,
-        accountId: b.accountId,
-        uploadedByUserId: b.userId,
-        format: 'ofx',
-        fileSha256: 'a'.repeat(64),
       })
       .returning();
     const [keyB] = await db
@@ -151,52 +129,13 @@ describe('FKs compostas (isolamento entre carteiras no banco)', () => {
       db.insert(transactions).values({ ...baseTransaction(a), recurringRuleId: ruleB!.id, recurringOccurrence: '2026-12-01' }),
       FK_VIOLATION,
     );
-    await expectPgError(
-      db.insert(transactions).values({ ...baseTransaction(a), importBatchId: batchB!.id }),
-      FK_VIOLATION,
-    );
     await expectPgError(db.insert(transactions).values({ ...baseTransaction(a), apiKeyId: keyB!.id }), FK_VIOLATION);
   });
 
-  it('não permite import_batches/import_rows/bills/budgets/categories cruzando carteiras', async () => {
+  it('não permite bills/budgets/categories cruzando carteiras', async () => {
     const a = await createWalletFixture();
     const b = await createWalletFixture();
     const [txB] = await db.insert(transactions).values(baseTransaction(b)).returning();
-
-    await expectPgError(
-      db.insert(importBatches).values({
-        walletId: a.walletId,
-        accountId: b.accountId,
-        uploadedByUserId: a.userId,
-        format: 'csv',
-        fileSha256: 'b'.repeat(64),
-      }),
-      FK_VIOLATION,
-    );
-
-    const [batchA] = await db
-      .insert(importBatches)
-      .values({
-        walletId: a.walletId,
-        accountId: a.accountId,
-        uploadedByUserId: a.userId,
-        format: 'csv',
-        fileSha256: 'c'.repeat(64),
-      })
-      .returning();
-    const row = {
-      batchId: batchA!.id,
-      walletId: a.walletId,
-      rowIndex: 0,
-      occurredOn: '2026-12-20',
-      amountCents: 100,
-      type: 'expense' as const,
-      description: 'x',
-      fingerprint: 'd'.repeat(64),
-      decision: 'match' as const,
-    };
-    await expectPgError(db.insert(importRows).values({ ...row, matchedTransactionId: txB!.id }), FK_VIOLATION);
-    await expectPgError(db.insert(importRows).values({ ...row, suggestedCategoryId: b.categoryId }), FK_VIOLATION);
 
     const bill = {
       walletId: a.walletId,
@@ -243,32 +182,6 @@ describe('UNIQUEs parciais de dedup em transactions (respeitam deleted_at IS NUL
     await softDelete(first!.id);
     const again = await db.insert(transactions).values(tx).returning();
     expect(again).toHaveLength(1);
-  });
-
-  it('(account_id, fitid): reimportar OFX após "Desfazer importação" volta a inserir', async () => {
-    const f = await createWalletFixture();
-    const tx = { ...baseTransaction(f), source: 'import_ofx' as const, fitid: 'FIT123' };
-    const [first] = await db.insert(transactions).values(tx).returning();
-    expect(await db.insert(transactions).values(tx).onConflictDoNothing().returning()).toHaveLength(0);
-
-    await softDelete(first!.id);
-    expect(await db.insert(transactions).values(tx).onConflictDoNothing().returning()).toHaveLength(1);
-
-    const active = await db
-      .select()
-      .from(transactions)
-      .where(and(eq(transactions.accountId, f.accountId), eq(transactions.fitid, 'FIT123'), isNull(transactions.deletedAt)));
-    expect(active).toHaveLength(1);
-  });
-
-  it('(account_id, import_fingerprint): CSV idem', async () => {
-    const f = await createWalletFixture();
-    const tx = { ...baseTransaction(f), source: 'import_csv' as const, importFingerprint: 'e'.repeat(64) };
-    const [first] = await db.insert(transactions).values(tx).returning();
-    await expectPgError(db.insert(transactions).values(tx), UNIQUE_VIOLATION);
-
-    await softDelete(first!.id);
-    expect(await db.insert(transactions).values(tx).returning()).toHaveLength(1);
   });
 
   it('(recurring_rule_id, recurring_occurrence): cron 2x não duplica; após soft-delete reinsere', async () => {
@@ -344,20 +257,6 @@ describe('budgets UNIQUE NULLS NOT DISTINCT (wallet_id, category_id, month)', ()
 });
 
 describe('outras constraints', () => {
-  it('import_batches: mesmo arquivo só pode estar committed uma vez por conta', async () => {
-    const f = await createWalletFixture();
-    const batch = {
-      walletId: f.walletId,
-      accountId: f.accountId,
-      uploadedByUserId: f.userId,
-      format: 'ofx' as const,
-      fileSha256: '1'.repeat(64),
-    };
-    await db.insert(importBatches).values({ ...batch, status: 'committed' });
-    await db.insert(importBatches).values({ ...batch, status: 'preview' });
-    await expectPgError(db.insert(importBatches).values({ ...batch, status: 'committed' }), UNIQUE_VIOLATION);
-  });
-
   it('financial_accounts: nome único (case-insensitive) entre contas ativas', async () => {
     const f = await createWalletFixture();
     await expectPgError(

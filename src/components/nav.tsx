@@ -8,7 +8,6 @@ import {
   Wallet,
   Landmark,
   Tag,
-  Upload,
   Settings,
   Receipt,
   Target,
@@ -44,7 +43,6 @@ const moreItems = [
   { href: "/orcamentos", label: "Orçamentos", icon: Wallet },
   { href: "/metas", label: "Metas", icon: Target },
   { href: "/dividas", label: "Dívidas", icon: TrendingDown },
-  { href: "/importar", label: "Importar extrato", icon: Upload },
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ] as const;
 

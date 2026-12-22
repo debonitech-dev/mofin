@@ -1,40 +1,8 @@
 import { sql } from 'drizzle-orm';
-import {
-  bigint,
-  boolean,
-  char,
-  jsonb,
-  pgTable,
-  smallint,
-  text,
-  timestamp,
-  unique,
-  uniqueIndex,
-  uuid,
-} from 'drizzle-orm/pg-core';
+import { bigint, boolean, char, pgTable, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { financialAccountType } from './enums';
 import { wallets } from './wallets';
-
-/**
- * Preset de mapeamento de colunas CSV salvo por conta (T3.1, §5.5 "P2:
- * Nubank, Inter, Itaú, BB" — aqui genérico e editável pelo usuário, sem
- * nomes de banco fixos). Reaproveita `financial_accounts` (decisão de
- * schema: um array jsonb em vez de tabela nova, já que o preset só faz
- * sentido associado a uma conta e não precisa de suas próprias queries).
- */
-export interface CsvImportPreset {
-  name: string;
-  delimiter: ',' | ';';
-  dateColumn: string;
-  descriptionColumn: string;
-  /** Valor único com sinal (exclusivo com débito/crédito). */
-  amountColumn?: string;
-  debitColumn?: string;
-  creditColumn?: string;
-  /** Fatura de cartão: valores positivos no arquivo são despesas. */
-  invertAmountSign?: boolean;
-}
 
 /**
  * "Conta/Cartão". O saldo NÃO é armazenado: initial_balance + Σ receitas −
@@ -60,8 +28,6 @@ export const financialAccounts = pgTable(
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     color: text('color'),
     icon: text('icon'),
-    /** Presets de mapeamento de colunas CSV salvos para esta conta (T3.1). */
-    csvImportPresets: jsonb('csv_import_presets').$type<CsvImportPreset[]>().notNull().default([]),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
   },

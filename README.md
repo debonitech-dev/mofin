@@ -1,6 +1,6 @@
 # Mofin
 
-App de finanças pessoais e familiares, no estilo Mobills. Permite controlar contas, lançamentos, categorias, orçamentos, recorrências e contas a pagar, com importação de extratos CSV e OFX. Uma carteira é compartilhada por uma família, com membros e convites.
+App de finanças pessoais e familiares, no estilo Mobills. Permite controlar contas, lançamentos, categorias, orçamentos, recorrências e contas a pagar. Uma carteira é compartilhada por uma família, com membros e convites.
 
 Um assistente externo de WhatsApp integra-se ao app pela API v1 (`/api/v1`), com chave de API pessoal por membro — veja o [quick start da API](docs/API.md#quick-start).
 
@@ -123,7 +123,7 @@ src/
     auth/            configuração do Auth.js, allowlist, OTP
     actions/         Server Actions (chamam o DAL)
     api/             autenticação Bearer, respostas, schemas da API v1
-    import/          parsers CSV e OFX, deduplicação, categorização
+    import/          motor de deduplicação (aviso de possível duplicado)
     security/        rate limit, logger com allowlist, headers
   lib/               funções puras (dinheiro, datas, texto)
 tests/               unit/, integration/, e2e/, fixtures/

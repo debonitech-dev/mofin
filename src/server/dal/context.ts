@@ -121,7 +121,6 @@ export type NewTransactionInput = Omit<
   | 'createdByUserId'
   | 'accountId'
   | 'accountInferred'
-  | 'reconciledAt'
   | 'deletedAt'
   | 'createdAt'
   | 'updatedAt'

@@ -50,7 +50,6 @@ export interface TransactionView {
   notes: string | null;
   source: Transaction['source'];
   accountInferred: boolean;
-  reconciledAt: Date | null;
   transferGroupId: string | null;
   createdAt: Date;
 }
@@ -88,7 +87,6 @@ const viewColumns = {
   notes: transactions.notes,
   source: transactions.source,
   accountInferred: transactions.accountInferred,
-  reconciledAt: transactions.reconciledAt,
   transferGroupId: transactions.transferGroupId,
   createdAt: transactions.createdAt,
 };
@@ -110,7 +108,6 @@ interface TransactionViewRow {
   notes: string | null;
   source: Transaction['source'];
   accountInferred: boolean;
-  reconciledAt: Date | null;
   transferGroupId: string | null;
   createdAt: Date;
 }
@@ -132,7 +129,6 @@ function toView(r: TransactionViewRow): TransactionView {
     notes: r.notes,
     source: r.source,
     accountInferred: r.accountInferred,
-    reconciledAt: r.reconciledAt,
     transferGroupId: r.transferGroupId,
     createdAt: r.createdAt,
   };
@@ -301,9 +297,6 @@ export async function createTransaction(
       source: input.source,
       apiKeyId: input.apiKeyId ?? ctx.apiKeyId ?? null,
       externalId: input.externalId ?? null,
-      fitid: input.fitid ?? null,
-      importFingerprint: input.importFingerprint ?? null,
-      importBatchId: input.importBatchId ?? null,
       accountInferred,
       recurringRuleId: input.recurringRuleId ?? null,
       recurringOccurrence: input.recurringOccurrence ?? null,
@@ -318,10 +311,9 @@ export type CreatedTransaction = Transaction & { possibleDuplicateOf?: PossibleD
 
 /**
  * Ação explícita "Mesclar" (§5.4): o lançamento recém-criado (`newId`) é o
- * mesmo que um já existente (`existingId`). Mantém o existente — que pode
- * carregar `fitid`/`import_fingerprint` de um extrato e por isso não deve
- * sumir — completando só o que lhe falta (categoria, notas, conta real no
- * lugar de uma inferida) com os dados do novo; depois faz soft delete do novo.
+ * mesmo que um já existente (`existingId`). Mantém o existente, completando
+ * só o que lhe falta (categoria, notas, conta real no lugar de uma inferida)
+ * com os dados do novo; depois faz soft delete do novo.
  * Exige mesmo tipo e valor (a mesma regra da busca) para não virar um
  * "apagar qualquer coisa" disfarçado.
  */

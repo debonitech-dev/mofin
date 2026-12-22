@@ -18,16 +18,7 @@ import type { Database, Transaction } from './context';
 
 export type UnreconciledTransaction = Pick<
   Transaction,
-  | 'id'
-  | 'accountId'
-  | 'accountInferred'
-  | 'type'
-  | 'amountCents'
-  | 'occurredOn'
-  | 'description'
-  | 'source'
-  | 'fitid'
-  | 'importFingerprint'
+  'id' | 'accountId' | 'accountInferred' | 'type' | 'amountCents' | 'occurredOn' | 'description' | 'source'
 >;
 
 export interface UnreconciledQuery {
@@ -53,7 +44,6 @@ export async function listUnreconciledTransactions(
   const conditions: SQL[] = [
     eq(transactions.walletId, query.walletId),
     isNull(transactions.deletedAt),
-    isNull(transactions.reconciledAt),
     gte(transactions.occurredOn, query.from),
     lte(transactions.occurredOn, query.to),
   ];
@@ -75,8 +65,6 @@ export async function listUnreconciledTransactions(
       occurredOn: transactions.occurredOn,
       description: transactions.description,
       source: transactions.source,
-      fitid: transactions.fitid,
-      importFingerprint: transactions.importFingerprint,
     })
     .from(transactions)
     .where(and(...conditions))

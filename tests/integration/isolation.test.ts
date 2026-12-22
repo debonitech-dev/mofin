@@ -205,16 +205,6 @@ describe('AC10 — rotas /api/v1 (dal/apiV1)', () => {
   });
 });
 
-describe('AC10 — presets de importação', () => {
-  it('listCsvImportPresets/saveCsvImportPreset com conta de outra carteira → não encontrada', async () => {
-    const { listCsvImportPresets, saveCsvImportPreset } = await import('@/server/dal/importPresets');
-    await expect(listCsvImportPresets(w1, w2AccountId)).rejects.toThrow('Conta não encontrada.');
-    await expect(
-      saveCsvImportPreset(w1, w2AccountId, { name: 'x', delimiter: ',', dateColumn: 'd', descriptionColumn: 'desc' }),
-    ).rejects.toThrow('Conta não encontrada.');
-  });
-});
-
 describe('AC10 — meta-teste: nenhuma Server Action aceita walletId do cliente', () => {
   const ACTION_FILES = [
     'accounts.ts',
@@ -223,7 +213,6 @@ describe('AC10 — meta-teste: nenhuma Server Action aceita walletId do cliente'
     'bills.ts',
     'budgets.ts',
     'categories.ts',
-    'imports.ts',
     'members.ts',
     'recurring.ts',
     'transactions.ts',

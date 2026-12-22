@@ -2,7 +2,7 @@ import 'server-only';
 import { addMonths, differenceInCalendarMonths, format, getMonth, lastDayOfMonth, parseISO, setDate } from 'date-fns';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { todayInTz } from '@/lib/dates';
-import { bills, budgets, categories, debts, goals, importRows, recurringRules, transactions } from '@/server/db/schema';
+import { bills, budgets, categories, debts, goals, recurringRules, transactions } from '@/server/db/schema';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import type { WalletContext } from './context';
 
@@ -700,7 +700,7 @@ export type HardDeleteResult = { ok: true } | { ok: false; linkedCount: number }
 
 /**
  * Exclui de verdade a categoria dedicada se não tiver nenhuma outra
- * referência (orçamento, regra recorrente, sugestão de importação) — nunca
+ * referência (orçamento, regra recorrente) — nunca
  * fica órfã sem uso. Com referência, arquiva (nunca falha a exclusão da
  * dívida/meta por causa da categoria).
  */
@@ -711,13 +711,7 @@ async function deleteOrArchiveCategory(ctx: WalletContext, categoryId: string): 
     .from(recurringRules)
     .where(eq(recurringRules.categoryId, categoryId))
     .limit(1);
-  const [usedByImport] = await ctx.db
-    .select({ id: importRows.id })
-    .from(importRows)
-    .where(eq(importRows.suggestedCategoryId, categoryId))
-    .limit(1);
-
-  if (!usedByBudget && !usedByRule && !usedByImport) {
+  if (!usedByBudget && !usedByRule) {
     await ctx.db.delete(categories).where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)));
   } else {
     await ctx.db

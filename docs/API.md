@@ -105,7 +105,7 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 
 Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com `goals:read`/`goals:write` ganhou `debts:read`/`debts:write` automaticamente na migração — nenhuma chave em uso quebrou quando o recurso foi publicado. Para uma chave nova, marque os escopos de dívidas explicitamente.
 
-`GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites, chaves e importação de extrato não são acessíveis pela API.
+`GET /health` aceita qualquer chave válida. Chaves criadas antes de um escopo novo não ganham esse escopo automaticamente. O usuário precisa marcá-lo ao criar ou editar a chave. Por padrão, a UI marca `transactions:write`, `transactions:read` e `reports:read`; os demais escopos começam desmarcados. Membros, convites e chaves não são acessíveis pela API. Não há importação de extrato (CSV/OFX) no app: lance as transações pela API.
 
 ### Paginação
 

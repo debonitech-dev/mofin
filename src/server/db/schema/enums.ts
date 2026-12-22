@@ -20,12 +20,6 @@ export const entryKind = pgEnum('entry_kind', ['expense', 'income']);
 
 export const recurringFrequency = pgEnum('recurring_frequency', ['weekly', 'monthly', 'yearly']);
 
-export const importFormat = pgEnum('import_format', ['csv', 'ofx']);
-
-export const importStatus = pgEnum('import_status', ['preview', 'committed', 'discarded', 'undone']);
-
-export const importDecision = pgEnum('import_decision', ['new', 'duplicate', 'match', 'possible_match', 'skip']);
-
 export const transactionType = pgEnum('transaction_type', ['expense', 'income', 'transfer']);
 
 export const transactionSource = pgEnum('transaction_source', [

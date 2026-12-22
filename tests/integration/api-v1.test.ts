@@ -357,7 +357,6 @@ describe('POST /api/v1/lancamentos', () => {
         occurredOn: '2026-01-10',
         description: 'COMPRA RESTAURANTE',
         source: 'import_ofx',
-        fitid: 'FIT-API-DUP-1',
       })
       .returning();
 
