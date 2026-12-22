@@ -43,11 +43,21 @@ function Chart({ data, minWidthClassName }: { data: IncomeExpenseDatum[]; minWid
               tickFormatter={(value: number) => `R$${Math.round(value / 1000)}k`}
             />
             <Tooltip
+              cursor={{ fill: 'var(--foreground)', fillOpacity: 0.06 }}
+              contentStyle={{
+                background: 'var(--popover)',
+                border: '1px solid var(--border)',
+                borderRadius: 12,
+                color: 'var(--popover-foreground)',
+                boxShadow: '0 8px 24px -8px rgb(0 0 0 / 0.5)',
+              }}
+              itemStyle={{ color: 'var(--popover-foreground)' }}
+              labelStyle={{ color: 'var(--muted-foreground)' }}
               formatter={(value) => formatBRL(Math.round(Number(value) * 100))}
               labelFormatter={(label) => String(label)}
             />
             <Bar dataKey="incomeValue" name="Receitas" fill="var(--income)" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="expenseValue" name="Despesas" fill="#ef4444" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="expenseValue" name="Despesas" fill="var(--destructive)" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>

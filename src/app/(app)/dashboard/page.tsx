@@ -134,7 +134,10 @@ export default async function DashboardPage({
 
       <Card>
         <CardHeader>
-          <CardTitle>Receitas x despesas (12 meses)</CardTitle>
+          <CardTitle>
+            <span className="sm:hidden">Receitas x despesas (6 meses)</span>
+            <span className="hidden sm:inline">Receitas x despesas (12 meses)</span>
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <IncomeExpenseBarChart data={monthlyIncomeExpense} />
