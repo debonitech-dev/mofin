@@ -55,6 +55,14 @@ const envSchema = z.object({
   // Sentry (opcional, P2)
   SENTRY_DSN: z.string().optional(),
   NEXT_PUBLIC_SENTRY_DSN: z.string().optional(),
+
+  // Web Push (opcional) — sem as três chaves, o envio de notificações fica
+  // inerte (ver server/notifications/push.ts), sem quebrar boot/testes.
+  // A chave pública para o navegador é `NEXT_PUBLIC_VAPID_PUBLIC_KEY`.
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
+  NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

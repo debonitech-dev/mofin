@@ -65,3 +65,64 @@ const serwist = new Serwist({
 });
 
 serwist.addEventListeners();
+
+// ---------------------------------------------------------------------------
+// Web Push — payload enviado por `src/server/notifications/push.ts`:
+// `{ title, body, url }`. Só exibe e navega; nada é cacheado aqui.
+// ---------------------------------------------------------------------------
+
+interface PushPayload {
+  title?: unknown;
+  body?: unknown;
+  url?: unknown;
+}
+
+/** Aceita só caminhos internos do app (nunca uma URL externa vinda do payload). */
+function safeAppPath(url: unknown): string {
+  return typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url : "/dashboard";
+}
+
+self.addEventListener("push", (event) => {
+  let payload: PushPayload = {};
+  try {
+    payload = (event.data?.json() ?? {}) as PushPayload;
+  } catch {
+    payload = { body: event.data?.text() };
+  }
+  const title = typeof payload.title === "string" && payload.title ? payload.title : "Mofin";
+  const body = typeof payload.body === "string" ? payload.body : "";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icon.png",
+      badge: "/icon.png",
+      data: { url: safeAppPath(payload.url) },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const path = safeAppPath((event.notification.data as { url?: unknown } | null)?.url);
+  const target = new URL(path, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // Janela já aberta exatamente nessa tela: só foca.
+      const exact = windows.find((c) => c.url === target);
+      if (exact) {
+        await exact.focus();
+        return;
+      }
+      // Outra janela do app aberta: navega até a tela e foca (evita abrir abas duplicadas).
+      const sameOrigin = windows.find((c) => new URL(c.url).origin === self.location.origin);
+      if (sameOrigin) {
+        const navigated = await sameOrigin.navigate(target).catch(() => null);
+        await (navigated ?? sameOrigin).focus();
+        return;
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});

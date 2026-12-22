@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { NextRequest, NextResponse } from 'next/server';
 import type { Database, WalletContext } from '@/server/dal/context';
 import { type ApiScope, getApiDatabase, touchApiKeyLastUsed, verifyApiKey } from '@/server/dal/apiKeys';
+import { scheduleNotificationFlush } from '@/server/notifications/schedule';
 import { logger } from '@/server/security/logger';
 import { createRateLimiter, type RateLimiter } from '@/server/security/ratelimit';
 import { apiError, apiTooManyRequests, apiUnauthorized, type ApiErrorBody } from './respond';
@@ -107,10 +108,22 @@ export async function authenticateApiRequest(
 
   await touchApiKeyLastUsed(rt.db, key);
 
+  // Coletor de notificações push da requisição: o DAL só registra eventos
+  // (já commitados) e o envio roda via `after()`, depois da resposta.
+  const ctx: WalletContext = {
+    db: rt.db,
+    walletId: key.walletId,
+    userId: key.userId,
+    role: key.role,
+    apiKeyId: key.id,
+    events: [],
+  };
+  scheduleNotificationFlush(ctx);
+
   return {
     ok: true,
     auth: {
-      ctx: { db: rt.db, walletId: key.walletId, userId: key.userId, role: key.role, apiKeyId: key.id },
+      ctx,
       scopes: key.scopes,
       requestId,
     },

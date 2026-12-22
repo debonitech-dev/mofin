@@ -2,10 +2,11 @@
 
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { OTP_EMAIL_COOKIE, OTP_PROVIDER_ID, signIn, signOut } from '@/server/auth';
+import { OTP_EMAIL_COOKIE, OTP_PROVIDER_ID, auth, signIn, signOut } from '@/server/auth';
 import { isSignInAllowed, tryNormalizeEmail } from '@/server/auth/allowlist';
 import { clientIpFromHeaders, limitOtpSend } from '@/server/auth/limits';
 import { getSignInEligibility } from '@/server/dal/members';
+import { removePushSubscriptionOnSignOut } from '@/server/dal/pushSubscriptions';
 import { getEnv } from '@/env';
 import { logger } from '@/server/security/logger';
 
@@ -126,7 +127,23 @@ export async function signInWithGoogle(): Promise<void> {
   await signIn('google', { redirectTo: AFTER_LOGIN_PATH });
 }
 
-/** Logout: o Auth.js (estratégia `database`) apaga a linha de `auth_sessions`. */
-export async function signOutAction(): Promise<void> {
+/**
+ * Logout: o Auth.js (estratégia `database`) apaga a linha de `auth_sessions`.
+ * Se o formulário trouxer `pushEndpoint` (ver `SignOutButton`, que também
+ * cancela a inscrição no navegador), remove antes a inscrição push deste
+ * aparelho do usuário que está saindo — para ele não continuar recebendo
+ * notificações da carteira num aparelho deslogado. Falha aqui nunca impede
+ * o logout.
+ */
+export async function signOutAction(formData?: FormData): Promise<void> {
+  const endpoint = formData?.get('pushEndpoint');
+  if (typeof endpoint === 'string' && endpoint.startsWith('https://') && endpoint.length <= 2048) {
+    try {
+      const userId = (await auth())?.user?.id;
+      if (userId) await removePushSubscriptionOnSignOut(userId, endpoint);
+    } catch {
+      logger.error({ event: 'push_unsubscribe_on_signout_failed' });
+    }
+  }
   await signOut({ redirectTo: '/login' });
 }

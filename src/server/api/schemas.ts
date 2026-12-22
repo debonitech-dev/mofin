@@ -604,6 +604,30 @@ export const registerDebtPaymentSchema = z
   });
 
 // ---------------------------------------------------------------------------
+// GET/POST /api/v1/contatos, PATCH/DELETE /api/v1/contatos/{id}
+// (telefone do WhatsApp → membro; o formato E.164 é validado no DAL)
+// ---------------------------------------------------------------------------
+
+const phoneNumberField = z.string().trim().min(1).max(64);
+
+export const createContatoSchema = z
+  .object({
+    phone_number: phoneNumberField,
+    user_id: z.uuid(),
+  })
+  .strict();
+
+export const patchContatoSchema = z
+  .object({
+    phone_number: phoneNumberField.optional(),
+    user_id: z.uuid().optional(),
+  })
+  .strict()
+  .refine((v) => v.phone_number !== undefined || v.user_id !== undefined, {
+    message: 'Informe phone_number e/ou user_id.',
+  });
+
+// ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
 

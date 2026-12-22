@@ -1,4 +1,4 @@
-import { integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, integer, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { AdapterAccountType } from 'next-auth/adapters';
 import { createdAtColumn } from './_columns';
 import { userRole } from './enums';
@@ -22,6 +22,11 @@ export const users = pgTable('users', {
    */
   walletId: uuid('wallet_id').references(() => wallets.id),
   role: userRole('role').notNull().default('member'),
+  /**
+   * Interruptor único "Receber notificações" (Web Push). Preferência do
+   * servidor, independente de o aparelho estar inscrito.
+   */
+  pushEnabled: boolean('push_enabled').notNull().default(true),
   createdAt: createdAtColumn(),
 });
 

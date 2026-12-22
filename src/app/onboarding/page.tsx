@@ -4,10 +4,9 @@ import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 
 import { AcceptInvitationForm, CreateWalletForm } from "@/components/forms/member-forms";
-import { Button } from "@/components/ui/button";
+import { SignOutButton } from "@/components/sign-out-button";
 import { getEnv } from "@/env";
 import { auth } from "@/server/auth";
-import { signOutAction } from "@/server/actions/auth";
 import { getOnboardingState } from "@/server/dal/members";
 
 export const metadata: Metadata = { title: "Configurar carteira" };
@@ -36,11 +35,7 @@ function Card({ icon, title, description, children }: {
         </div>
       </div>
       {children}
-      <form action={signOutAction} className="text-center">
-        <Button type="submit" variant="link" size="sm">
-          Sair
-        </Button>
-      </form>
+      <SignOutButton variant="link" size="sm" showIcon={false} className="text-center" />
     </div>
   );
 }

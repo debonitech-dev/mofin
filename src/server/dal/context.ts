@@ -4,6 +4,7 @@ import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { getDb } from '@/server/db/client';
+import { scheduleNotificationFlush } from '@/server/notifications/schedule';
 import * as schema from '@/server/db/schema';
 import { transactions, users } from '@/server/db/schema';
 
@@ -29,6 +30,83 @@ export interface WalletContext {
   readonly role: WalletRole;
   /** Presente quando o contexto veio de uma chave de API (/api/v1). */
   readonly apiKeyId?: string;
+  /**
+   * Coletor de eventos de notificação push (ver `recordNotificationEvent`).
+   * O DAL só REGISTRA fatos aqui (sem I/O); quem envia é o ponto de entrada
+   * (Server Action/página via `requireWalletContext`, API v1 via
+   * `authenticateApiRequest`, cron), via `after()` do Next — ou seja, depois
+   * que a resposta terminou e toda transação de banco já commitou. A mesma
+   * instância do array é propagada para todo contexto derivado
+   * (`{ ...ctx, db: tx }`). `undefined` (ex.: `createTestWalletContext`) ⇒
+   * registrar vira no-op.
+   */
+  readonly events?: NotificationEvent[];
+  /**
+   * Suprime o registro de eventos de notificação nas chamadas aninhadas que
+   * usam este contexto. NÃO REMOVER numa refatoração: evita notificação
+   * duplicada e notificação de algo que ainda pode sofrer rollback em
+   * operações compostas —
+   * - `markBillStatus` passa `{ ...ctx, db: tx, suppressNotificationEvents: true }`
+   *   para o `createTransaction` interno: uma baixa manual gera só 1 evento
+   *   (`bill_paid`, registrado depois do commit), não 2;
+   * - `autoPayDueBills` (cron/fallback) passa a flag para `markBillStatus`:
+   *   baixas automáticas não notificam individualmente — a contagem sobe pelo
+   *   valor de retorno e vira um único evento `recurring_batch` por carteira.
+   */
+  readonly suppressNotificationEvents?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Eventos de notificação push (registrados pelo DAL, enviados no ponto de entrada)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fato de negócio a notificar aos membros da carteira. Carrega um retrato dos
+ * dados exibidos na notificação (valor, descrição) tirado no momento da
+ * escrita, para o envio não precisar reler linhas (ex.: lançamento já
+ * excluído, ou editado de novo nesse meio-tempo).
+ */
+export type NotificationEvent =
+  | {
+      kind: 'transaction';
+      action: 'created' | 'updated' | 'deleted';
+      walletId: string;
+      /** Autor da ação (o `ctx.userId` do contexto que escreveu). */
+      actorId: string;
+      transactionId: string;
+      type: 'income' | 'expense';
+      amountCents: number;
+      description: string;
+    }
+  | {
+      kind: 'bill_paid';
+      walletId: string;
+      actorId: string;
+      billId: string;
+      /** Lançamento gerado pela baixa (`bills.paid_transaction_id`) — usado no dedupe do envio. */
+      paidTransactionId: string;
+      amountCents: number;
+      description: string;
+    }
+  | {
+      /** Resumo de um lote automático (cron/fallback do layout) — sem autor humano. */
+      kind: 'recurring_batch';
+      walletId: string;
+      /** Lançamentos recorrentes materializados no lote. */
+      createdCount: number;
+      /** Contas com `auto_pay` pagas automaticamente no lote. */
+      autoPaidCount: number;
+    };
+
+/**
+ * Registra um evento no coletor do contexto. No-op quando não há coletor ou
+ * quando o contexto pede supressão (ver `suppressNotificationEvents`).
+ * Chamar SOMENTE depois que a escrita correspondente estiver confirmada —
+ * fora de qualquer `ctx.db.transaction` que ainda possa sofrer rollback.
+ */
+export function recordNotificationEvent(ctx: WalletContext, event: NotificationEvent): void {
+  if (!ctx.events || ctx.suppressNotificationEvents) return;
+  ctx.events.push(event);
 }
 
 // ---------------------------------------------------------------------------
@@ -77,9 +155,14 @@ export const requireWalletContext = cache(async (): Promise<WalletContext> => {
   const userId = sessionUserResolver ? await sessionUserResolver() : null;
   if (!userId) redirect('/login');
 
-  const ctx = await loadWalletContextForUser(getDb(), userId);
-  if (!ctx) redirect('/onboarding');
+  const loaded = await loadWalletContextForUser(getDb(), userId);
+  if (!loaded) redirect('/onboarding');
 
+  // Coletor de notificações da requisição: o envio roda via `after()`, depois
+  // que a resposta terminou (e toda transação já commitou). Como esta função
+  // é memoizada por requisição, há um único coletor/flush por request.
+  const ctx: WalletContext = { ...loaded, events: [] };
+  scheduleNotificationFlush(ctx);
   return ctx;
 });
 

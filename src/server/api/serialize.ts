@@ -7,10 +7,22 @@ import type { Category } from '@/server/dal/categories';
 import type { PossibleDuplicate } from '@/server/dal/context';
 import type { DebtWithProgress, ProjectedInstallment } from '@/server/dal/debts';
 import type { GoalWithProgress } from '@/server/dal/goals';
+import type { PhoneContactView } from '@/server/dal/phoneContacts';
 import type { RecurringRuleView } from '@/server/dal/recurring';
 import { diffDays, money } from './schemas';
 
 /** Formato JSON (snake_case) das entidades expostas pela API v1. */
+
+/** Telefone do WhatsApp → membro (`/api/v1/contatos`). */
+export function serializePhoneContact(c: PhoneContactView) {
+  return {
+    id: c.id,
+    phone_number: c.phoneNumber,
+    user_id: c.userId,
+    user_name: c.userName,
+    created_at: c.createdAt.toISOString(),
+  };
+}
 
 export function serializeTransaction(t: ApiTransactionView) {
   return {

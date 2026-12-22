@@ -2,7 +2,7 @@ import 'server-only';
 import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { billRecurrences, bills, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
-import type { NewTransactionInput, WalletContext } from './context';
+import { recordNotificationEvent, type NewTransactionInput, type WalletContext } from './context';
 import { installmentAmountFor, nextDebtDueDate, updateDebt } from './debts';
 import { createTransaction } from './transactions';
 
@@ -432,7 +432,11 @@ export async function markBillStatus(
   today: string,
 ): Promise<BillUpdateResult> {
   const result = await ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
-    const txCtx: WalletContext = { ...ctx, db: tx };
+    // `suppressNotificationEvents`: o `createTransaction` interno NÃO registra
+    // "lançamento criado" — a baixa vira um único evento `bill_paid`,
+    // registrado abaixo só depois que esta transação commitou (um rollback
+    // aqui dentro, ex.: falha ao gerar a próxima parcela, gera 0 eventos).
+    const txCtx: WalletContext = { ...ctx, db: tx, suppressNotificationEvents: true };
     const [bill] = await tx
       .select()
       .from(bills)
@@ -547,6 +551,21 @@ export async function markBillStatus(
     };
   });
 
+  // Notificação push: só uma baixa efetiva (`updated` + `paid`), já
+  // commitada. `unchanged` (repetição idempotente), cancelamento e conflito
+  // não notificam. Em `autoPayDueBills` o contexto chega suprimido.
+  if (result.outcome === 'updated' && change.status === 'paid' && result.bill.paidTransactionId) {
+    recordNotificationEvent(ctx, {
+      kind: 'bill_paid',
+      walletId: ctx.walletId,
+      actorId: ctx.userId,
+      billId: result.bill.id,
+      paidTransactionId: result.bill.paidTransactionId,
+      amountCents: result.bill.amountCents,
+      description: result.bill.description,
+    });
+  }
+
   // Recarrega com o nome da categoria (fora da transação).
   if (result.outcome === 'updated' || result.outcome === 'unchanged') {
     const fresh = await getBill(ctx, billId, today);
@@ -628,7 +647,10 @@ export async function autoPayDueBills(ctx: WalletContext, today: string): Promis
     // de `materializeDueRecurring`), nunca o `ctx.userId` de quem/o que
     // disparou a baixa (cron global não tem usuário real; o fallback do
     // layout seria quem só visitou a página).
-    const billCtx: WalletContext = { ...ctx, userId: row.createdByUserId };
+    // `suppressNotificationEvents`: baixa automática não notifica
+    // individualmente — a contagem (`paid`) sobe pelo retorno e vira um único
+    // evento `recurring_batch` por carteira no orquestrador do lote.
+    const billCtx: WalletContext = { ...ctx, userId: row.createdByUserId, suppressNotificationEvents: true };
     const result = await markBillStatus(billCtx, row.id, { status: 'paid', paidDate: today }, today);
     if (result.outcome === 'updated') paid++;
   }

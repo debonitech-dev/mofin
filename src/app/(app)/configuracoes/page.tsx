@@ -1,12 +1,13 @@
-import { KeyRound, LogOut } from "lucide-react";
+import { KeyRound, MessageCircle } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
 import { CreateLinkedWalletForm, InviteMemberForm } from "@/components/forms/member-forms";
+import { NotificationsSection } from "@/components/notifications-section";
+import { SignOutButton } from "@/components/sign-out-button";
 import { Button } from "@/components/ui/button";
 import { getEnv } from "@/env";
-import { signOutAction } from "@/server/actions/auth";
 import { removeMemberAction, revokeInvitationAction } from "@/server/actions/members";
 import { requireWalletContext } from "@/server/dal/context";
 import { isCurrentUserBootstrapOwner, listCreatedWallets, listMembers, listPendingInvitations } from "@/server/dal/members";
@@ -109,6 +110,22 @@ async function MembersSection() {
   );
 }
 
+/** Atalho para /configuracoes/whatsapp — só o owner gerencia telefones. */
+async function WhatsappPhonesLink() {
+  const ctx = await requireWalletContext();
+  if (ctx.role !== "owner") return null;
+  return (
+    <Button
+      variant="outline"
+      render={
+        <Link href="/configuracoes/whatsapp">
+          <MessageCircle aria-hidden="true" /> Telefones do WhatsApp
+        </Link>
+      }
+    />
+  );
+}
+
 export const instant = false;
 
 export default function ConfiguracoesPage() {
@@ -120,6 +137,8 @@ export default function ConfiguracoesPage() {
         <MembersSection />
       </Suspense>
 
+      <NotificationsSection />
+
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
@@ -129,11 +148,10 @@ export default function ConfiguracoesPage() {
             </Link>
           }
         />
-        <form action={signOutAction}>
-          <Button type="submit" variant="outline">
-            <LogOut aria-hidden="true" /> Sair
-          </Button>
-        </form>
+        <Suspense fallback={null}>
+          <WhatsappPhonesLink />
+        </Suspense>
+        <SignOutButton />
       </div>
     </div>
   );

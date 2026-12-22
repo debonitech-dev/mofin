@@ -1,5 +1,5 @@
 import { todayIso } from "@/server/api/schemas";
-import { requireWalletContext } from "@/server/dal/context";
+import { recordNotificationEvent, requireWalletContext } from "@/server/dal/context";
 import { materializeDueRecurring } from "@/server/dal/recurring";
 import { logger } from "@/server/security/logger";
 import { createRateLimiter } from "@/server/security/ratelimit";
@@ -41,7 +41,18 @@ export async function RecurringMaterializer(): Promise<null> {
   if (!gate.success) return null;
 
   try {
-    await materializeDueRecurring(ctx, { today: todayIso() });
+    const result = await materializeDueRecurring(ctx, { today: todayIso() });
+    // Mesmo resumo agrupado do cron (um evento por carteira, nunca um por
+    // lançamento/baixa): vai para o coletor da requisição, enviado via
+    // `after()` por `requireWalletContext` depois da resposta.
+    if (result.created > 0 || result.autoPaid > 0) {
+      recordNotificationEvent(ctx, {
+        kind: "recurring_batch",
+        walletId: ctx.walletId,
+        createdCount: result.created,
+        autoPaidCount: result.autoPaid,
+      });
+    }
   } catch {
     logger.error({ event: "recurring_fallback_error", walletId: ctx.walletId });
   }

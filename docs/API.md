@@ -55,13 +55,16 @@ Todo erro segue o formato abaixo, sem stack trace nem detalhes internos:
 | 400 | `idempotency_key_required` | `POST /lancamentos` sem header nem `idempotency_key` no corpo |
 | 400 | `idempotency_key_conflict` | Header e corpo com chaves diferentes |
 | 401 | `unauthorized` | Chave ausente, inexistente, revogada ou expirada (mensagem genérica, de propósito) |
-| 403 | `forbidden` | Chave válida, mas sem o escopo exigido pela rota |
+| 403 | `forbidden` | Chave válida, mas sem o escopo exigido pela rota (ou, em `/contatos`, chave de quem não é dono da carteira) |
 | 404 | `not_found` | ID inexistente ou de outra carteira (a API não revela a diferença) |
 | 409 | `invalid_transition` | `PATCH /bills/{id}` com transição inválida (ex.: pagar conta cancelada) |
+| 409 | `phone_already_registered` | `POST/PATCH /contatos`: telefone já cadastrado nesta carteira |
 | 413 | `payload_too_large` | Corpo acima de 8 KB |
 | 422 | `category_not_found` | `category_id` inexistente para o tipo |
 | 422 | `author_not_found` | `author_user_id` não pertence à carteira |
 | 422 | `account_not_found` | Conta informada não existe (ver nota abaixo) |
+| 422 | `invalid_phone` | `/contatos`: telefone fora do formato E.164 |
+| 422 | `user_not_found` | `/contatos`: `user_id` não é membro da carteira |
 | 429 | `rate_limited` | Limite excedido. Lê o header `Retry-After` (segundos) |
 | 500 | `internal_error` | Erro inesperado. Informe o `X-Request-Id` ao suporte |
 
@@ -102,6 +105,10 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `goals:write` | `POST /metas`, `PATCH /metas/{id}`, `DELETE /metas/{id}` |
 | `debts:read` | `GET /dividas`, `GET /dividas/{id}`, `GET /dividas/{id}/cronograma` |
 | `debts:write` | `POST /dividas`, `PATCH /dividas/{id}`, `DELETE /dividas/{id}`, `POST /dividas/{id}/pagamentos` |
+| `contacts:read` | `GET /contatos` (lista) e `GET /contatos?phone=` (consulta) |
+| `contacts:write` | `POST /contatos`, `PATCH /contatos/{id}`, `DELETE /contatos/{id}` (e só funciona com chave do dono da carteira) |
+
+`GET /contatos?phone=` também aceita uma chave com `transactions:write`. Assim o assistente consulta o remetente com a mesma chave com que lança, sem editar chaves antigas.
 
 Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com `goals:read`/`goals:write` ganhou `debts:read`/`debts:write` automaticamente na migração — nenhuma chave em uso quebrou quando o recurso foi publicado. Para uma chave nova, marque os escopos de dívidas explicitamente.
 
@@ -206,7 +213,7 @@ Repetir a mesma chave não duplica nada: a API responde `200` com o lançamento 
 | `category` ou `category_id` | não | Nome (sem diferenciar maiúsculas) ou UUID. Não combine os dois |
 | `account` ou `account_id` | não | Nome ou UUID. Sem informar, usa a conta padrão com `account_inferred: true` |
 | `occurred_on` | não | `YYYY-MM-DD`. Padrão: hoje |
-| `author_user_id` | não | Deve ser membro da carteira. Padrão: dono da chave |
+| `author_user_id` | não | Deve ser membro da carteira. Padrão: dono da chave. Resolva o remetente com `GET /contatos?phone=` (ver abaixo) |
 | `notes` | não | Até 500 caracteres |
 | `idempotency_key` | alternativa ao header | Ver acima |
 
@@ -803,8 +810,77 @@ Resposta `200`:
 
 ---
 
+### GET /api/v1/contatos
+
+Telefones do WhatsApp cadastrados na carteira, cada um ligado a um membro. Serve para o lançamento ficar no nome de quem mandou a mensagem.
+
+**Por que existe:** sem `author_user_id`, todo lançamento fica no nome do **dono da chave**. Isso é errado quando uma pessoa cria a chave para outra carteira (ex.: o owner que criou a carteira vinculada dos pais) ou quando várias pessoas falam com o mesmo assistente.
+
+**Consulta pelo telefone** (escopo `contacts:read` **ou** `transactions:write`):
+
+```bash
+curl -s "https://<app>.vercel.app/api/v1/contatos?phone=%2B5511999998888" \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+`phone` aceita E.164 (`+5511999998888`), só dígitos com DDI (`5511999998888`) ou o JID do WhatsApp (`5511999998888@s.whatsapp.net`). Codifique o `+` como `%2B` na query. Para celulares brasileiros, a busca também tenta a forma com/sem o 9º dígito, porque o WhatsApp às vezes entrega números antigos sem ele. O cadastro exato tem prioridade.
+
+Resposta `200`:
+
+```json
+{
+  "contact": {
+    "id": "…",
+    "phone_number": "+5511999998888",
+    "user_id": "…",
+    "user_name": "Débora",
+    "created_at": "2026-12-22T12:00:00.000Z"
+  }
+}
+```
+
+Sem cadastro para o telefone (ou o membro saiu da carteira): `404` com `code: "not_found"`.
+
+**Lista** (sem `phone`, escopo `contacts:read`): `{ "data": [contact, …], "count": N }`.
+
+#### Fluxo recomendado para o assistente ("Muse")
+
+1. Ao receber a mensagem, pegue o telefone do remetente (o JID serve).
+2. Chame `GET /contatos?phone=<remetente>` com a chave da carteira de destino.
+3. Se vier `200`, envie `author_user_id: contact.user_id` no `POST /lancamentos`, e também em `POST /bills` e `POST /dividas`, se usar.
+4. Se vier `404`, **não** envie `author_user_id`. O lançamento cai no dono da chave, como antes.
+5. Pode guardar o resultado em cache por alguns minutos, por carteira e telefone. Erros `5xx`/`429` seguem o passo 4.
+
+### POST /api/v1/contatos
+
+Escopo `contacts:write`. Só funciona com a chave do **dono** da carteira (ou a chave gerenciada pelo owner que criou a carteira vinculada). A chave de um membro comum recebe `403`.
+
+```json
+{ "phone_number": "+55 11 99999-8888", "user_id": "…" }
+```
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `phone_number` | sim | Normalizado para E.164 (`+` + DDI + número, 8 a 15 dígitos). Pontuação e espaços são ignorados |
+| `user_id` | sim | Deve ser membro da carteira |
+
+Respostas: `201` com `{ "contact": {...} }`, `409 phone_already_registered` (o número já existe nesta carteira, em qualquer formato), `422 invalid_phone` ou `422 user_not_found`. O mesmo número pode estar em carteiras diferentes.
+
+Também dá para cadastrar pela UI, em `/configuracoes/whatsapp` (só o dono). A tela mostra a carteira do dono e as carteiras vinculadas que ele criou.
+
+### PATCH /api/v1/contatos/{id}
+
+Escopo `contacts:write`, só dono. Corpo com `phone_number` e/ou `user_id` (mesmas regras do POST). Responde `200` com `{ "contact": {...} }`, ou `404` se o id não existir nesta carteira.
+
+### DELETE /api/v1/contatos/{id}
+
+Escopo `contacts:write`, só dono. Responde `200` com `{ "deleted": true }`, ou `404`.
+
+---
+
 ## Verificação deste contrato
 
 - Os formatos de resposta e os códigos de erro acima foram conferidos contra os Route Handlers em `src/app/api/v1/**` e os helpers em `src/server/api/**`.
 - `npx vitest run tests/integration/api-v1.test.ts tests/unit/respond.test.ts` passou (32 testes).
+- `/contatos`: `npx vitest run tests/integration/api-v1-contatos.test.ts` cobre cadastro, consulta, 404 sem cadastro, bloqueio de membro comum, unicidade por carteira e o fluxo da carteira vinculada.
 - Os exemplos de `curl` **não foram executados contra um servidor ativo**. Não há ambiente de produção nem chave real neste ambiente. Antes de publicar, rode `GET /health` com uma chave de teste.

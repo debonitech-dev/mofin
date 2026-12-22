@@ -47,6 +47,8 @@ const SCOPE_OPTIONS = [
   { value: "goals:write", label: "Criar e editar metas", defaultChecked: false },
   { value: "debts:read", label: "Consultar dívidas", defaultChecked: false },
   { value: "debts:write", label: "Criar e editar dívidas", defaultChecked: false },
+  { value: "contacts:read", label: "Consultar telefones do WhatsApp", defaultChecked: false },
+  { value: "contacts:write", label: "Cadastrar telefones do WhatsApp (só dono)", defaultChecked: false },
 ] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {

@@ -2,7 +2,9 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { todayIso } from '@/server/api/schemas';
+import type { NotificationEvent } from '@/server/dal/context';
 import { runCronMaterialization } from '@/server/dal/recurring';
+import { scheduleNotificationFlush } from '@/server/notifications/schedule';
 import { logger } from '@/server/security/logger';
 
 /**
@@ -28,6 +30,21 @@ export async function GET(request: Request): Promise<Response> {
 
   const today = todayIso();
   const result = await runCronMaterialization(today);
+
+  // Notificação push: UM resumo por carteira com algo novo no lote
+  // (lançamentos recorrentes + baixas automáticas), nunca um por item — as
+  // escritas individuais do lote não registram evento (ver
+  // `createTransaction` com `source: 'recurring'` e `autoPayDueBills`).
+  // Enviado via `after()`, depois da resposta.
+  const events: NotificationEvent[] = result.perWallet
+    .filter((w) => w.created > 0 || w.autoPaid > 0)
+    .map((w): NotificationEvent => ({
+      kind: 'recurring_batch',
+      walletId: w.walletId,
+      createdCount: w.created,
+      autoPaidCount: w.autoPaid,
+    }));
+  scheduleNotificationFlush({ events });
   logger.info({
     event: 'cron_recurring',
     route: 'cron.recorrentes',

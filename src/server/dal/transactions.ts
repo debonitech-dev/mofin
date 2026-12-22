@@ -4,7 +4,13 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { categories, financialAccounts, transactions, users } from '@/server/db/schema';
 import { checkPossibleDuplicate } from '@/server/import/dedup';
 import { getDefaultAccount } from './accounts';
-import type { NewTransactionInput, PossibleDuplicate, Transaction, WalletContext } from './context';
+import {
+  recordNotificationEvent,
+  type NewTransactionInput,
+  type PossibleDuplicate,
+  type Transaction,
+  type WalletContext,
+} from './context';
 
 /**
  * CRUD de "Lançamentos" (§2.2 `transactions`, §3 do plano — T2.2). Implementa
@@ -303,6 +309,24 @@ export async function createTransaction(
     })
     .returning();
   if (!row) throw new Error('Falha ao criar lançamento.');
+
+  // Notificação push (só registro, sem I/O — ver `recordNotificationEvent`).
+  // Ocorrências de recorrência nunca notificam individualmente: entram no
+  // resumo agrupado do lote (`recurring_batch`). Dentro de `markBillStatus`
+  // o contexto chega com `suppressNotificationEvents` (a baixa vira 1 evento
+  // `bill_paid`, registrado depois do commit dela).
+  if (row.source !== 'recurring' && row.type !== 'transfer') {
+    recordNotificationEvent(ctx, {
+      kind: 'transaction',
+      action: 'created',
+      walletId: ctx.walletId,
+      actorId: row.createdByUserId,
+      transactionId: row.id,
+      type: row.type,
+      amountCents: row.amountCents,
+      description: row.description,
+    });
+  }
   return possibleDuplicateOf ? { ...row, possibleDuplicateOf } : row;
 }
 
@@ -430,6 +454,19 @@ export async function updateTransaction(
     .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId)))
     .returning();
   if (!row) throw new Error('Lançamento não encontrado.');
+
+  if (row.type !== 'transfer') {
+    recordNotificationEvent(ctx, {
+      kind: 'transaction',
+      action: 'updated',
+      walletId: ctx.walletId,
+      actorId: ctx.userId,
+      transactionId: row.id,
+      type: row.type,
+      amountCents: row.amountCents,
+      description: row.description,
+    });
+  }
   return row;
 }
 
@@ -439,7 +476,13 @@ export async function softDeleteTransaction(
   transactionId: string,
 ): Promise<void> {
   const [current] = await ctx.db
-    .select({ id: transactions.id, transferGroupId: transactions.transferGroupId })
+    .select({
+      id: transactions.id,
+      transferGroupId: transactions.transferGroupId,
+      type: transactions.type,
+      amountCents: transactions.amountCents,
+      description: transactions.description,
+    })
     .from(transactions)
     .where(
       and(
@@ -459,6 +502,20 @@ export async function softDeleteTransaction(
     : and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId));
 
   await ctx.db.update(transactions).set({ deletedAt: new Date() }).where(where);
+
+  // Transferências ficam fora do escopo das notificações (criar/editar/excluir).
+  if (!current.transferGroupId && current.type !== 'transfer') {
+    recordNotificationEvent(ctx, {
+      kind: 'transaction',
+      action: 'deleted',
+      walletId: ctx.walletId,
+      actorId: ctx.userId,
+      transactionId: current.id,
+      type: current.type,
+      amountCents: current.amountCents,
+      description: current.description,
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------

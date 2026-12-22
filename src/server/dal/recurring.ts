@@ -415,6 +415,11 @@ export async function materializeDueRecurring(
   return { created, rulesProcessed: rules.length, autoPaid };
 }
 
+/** Resultado do cron global: totais + o resultado por carteira (para o resumo push por carteira). */
+export interface AllWalletsMaterializeResult extends MaterializeResult {
+  perWallet: Array<{ walletId: string; created: number; autoPaid: number }>;
+}
+
 /**
  * Chama `materializeDueRecurring` para TODAS as carteiras existentes (cron
  * global — §3.4). Usada apenas pela rota `/api/cron/recorrentes`; o
@@ -424,12 +429,13 @@ export async function materializeDueRecurring(
 export async function materializeDueRecurringForAllWallets(
   db: Database,
   today: string,
-): Promise<MaterializeResult> {
+): Promise<AllWalletsMaterializeResult> {
   const walletRows: { id: string }[] = await db.select({ id: wallets.id }).from(wallets);
 
   let created = 0;
   let rulesProcessed = 0;
   let autoPaid = 0;
+  const perWallet: AllWalletsMaterializeResult['perWallet'] = [];
   for (const wallet of walletRows) {
     // `userId` é sempre sobrescrito por regra dentro de `materializeDueRecurring`
     // (autor = `created_by_user_id` da regra ou da conta) — este valor nunca
@@ -441,6 +447,7 @@ export async function materializeDueRecurringForAllWallets(
       created += result.created;
       rulesProcessed += result.rulesProcessed;
       autoPaid += result.autoPaid;
+      perWallet.push({ walletId: wallet.id, created: result.created, autoPaid: result.autoPaid });
     } catch {
       // Isola falhas por carteira: uma regra/conta com dado inválido numa
       // carteira nunca pode travar o cron global e deixar as demais
@@ -448,7 +455,7 @@ export async function materializeDueRecurringForAllWallets(
       logger.error({ event: 'cron_wallet_failed', walletId: wallet.id });
     }
   }
-  return { created, rulesProcessed, autoPaid };
+  return { created, rulesProcessed, autoPaid, perWallet };
 }
 
 /**
@@ -457,6 +464,6 @@ export async function materializeDueRecurringForAllWallets(
  * que não pode importar `@/server/db/client` diretamente (regra ESLint
  * `no-restricted-imports`: acesso a banco só através do DAL).
  */
-export async function runCronMaterialization(today: string): Promise<MaterializeResult> {
+export async function runCronMaterialization(today: string): Promise<AllWalletsMaterializeResult> {
   return materializeDueRecurringForAllWallets(getDb(), today);
 }
