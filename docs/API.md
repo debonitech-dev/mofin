@@ -288,11 +288,15 @@ Resposta `200` (campos principais):
   ],
   "budgets": { "month": "2026-12", "items": [ { "category": { "id": "…", "name": "Mercado" }, "spent_cents": 81200, "spent": "812.00", "limit_cents": 90000, "limit": "900.00", "status": "ok" } ] },
   "pending_bills_cents": 35000, "pending_bills": "350.00", "pending_bills_count": 2,
-  "overdue_bills_cents": 0, "overdue_bills_count": 0
+  "overdue_bills_cents": 0, "overdue_bills_count": 0,
+  "projected_bills_cents": 80000, "projected_bills": "800.00", "projected_bills_count": 1,
+  "combined_pending_bills_cents": 115000, "combined_pending_bills": "1150.00"
 }
 ```
 
 Com `group_by=month`, a chave `by_month` aparece no lugar de `by_category`: `[{ "month", "income_cents", "expense_cents", "net_cents" }]`.
+
+`pending_bills_cents`/`overdue_bills_cents` contam só contas a pagar reais (`bills`) no período. `projected_bills_cents` soma as parcelas futuras de dívidas ainda não materializadas como conta (mesma projeção de `GET /api/v1/pendencias`, uma por mês, nunca a parcela já acionável) que caem dentro de `from`..`to`. `combined_pending_bills_cents` é `pending_bills_cents + projected_bills_cents`, para quem só quer um número de "quanto falta pagar no período" sem somar os dois campos manualmente.
 
 ### GET /api/v1/pendencias e GET /api/v1/bills
 

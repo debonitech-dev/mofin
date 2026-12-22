@@ -30,7 +30,7 @@ const dividasRoute = await import('@/app/api/v1/dividas/route');
 const dividaRoute = await import('@/app/api/v1/dividas/[id]/route');
 const dividaPagamentosRoute = await import('@/app/api/v1/dividas/[id]/pagamentos/route');
 const dividaCronogramaRoute = await import('@/app/api/v1/dividas/[id]/cronograma/route');
-const { addToIsoDate, todayIso } = await import('@/server/api/schemas');
+const { addToIsoDate, monthEndIso, todayIso } = await import('@/server/api/schemas');
 
 let db: TestDb;
 let invalidLimiter: InMemoryRateLimiter;
@@ -1241,5 +1241,23 @@ describe('Correções do módulo de dívidas (categoria, force delete de meta ar
     const pending = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
     const bill = pending.data.find((b: { category: { id: string } | null }) => b.category?.id === created.debt.category.id);
     expect(bill.account_id).toBe(w1.defaultAccountId);
+  });
+
+  it('GET /resumo de mês futuro inclui a parcela projetada em projected_bills_cents e combined_pending_bills_cents', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Resumo projeção', target: '2400.00', monthly_amount: '800.00', due_day: 10 } }),
+        noParams,
+      )
+    ).json();
+    const nextDueDate = created.debt.next_installment.due_date as string; // mês corrente (1ª parcela, já materializada)
+    const nextMonthStart = addToIsoDate(nextDueDate, { months: 1 }).slice(0, 7) + '-01';
+    const nextMonthEnd = monthEndIso(nextMonthStart);
+
+    const res = await resumo.GET(req(`/resumo?from=${nextMonthStart}&to=${nextMonthEnd}`, { key: ownerKey }), noParams);
+    const body = await res.json();
+    expect(body.projected_bills_cents).toBeGreaterThanOrEqual(80000);
+    expect(body.projected_bills_count).toBeGreaterThanOrEqual(1);
+    expect(body.combined_pending_bills_cents).toBe(body.pending_bills_cents + body.projected_bills_cents);
   });
 });

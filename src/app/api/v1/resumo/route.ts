@@ -21,7 +21,11 @@ const MAX_RANGE_DAYS = 400;
  * (escopo reports:read). Padrão: mês corrente. Transferências não entram.
  * Inclui status dos orçamentos do mês de `to` e `pending_bills_cents`
  * (contas a pagar pendentes com vencimento no período) +
- * `overdue_bills_cents` (pendentes já vencidas até hoje).
+ * `overdue_bills_cents` (pendentes já vencidas até hoje) +
+ * `projected_bills_cents` (parcelas futuras de dívidas ainda não
+ * materializadas como conta a pagar, mesma projeção de `/pendencias`) +
+ * `combined_pending_bills_cents` (pending + projected, para quem quer um
+ * só número de "quanto falta pagar no período").
  */
 export const GET = apiRoute('v1.resumo', 'reports:read', async (request, auth) => {
   const parsed = resumoQuerySchema.safeParse(searchParamsToObject(request.nextUrl.searchParams));
@@ -74,5 +78,10 @@ export const GET = apiRoute('v1.resumo', 'reports:read', async (request, auth) =
     pending_bills_count: summary.pendingBillsCount,
     overdue_bills_cents: summary.overdueBillsCents,
     overdue_bills_count: summary.overdueBillsCount,
+    projected_bills_cents: summary.projectedBillsCents,
+    projected_bills: money(summary.projectedBillsCents).amount,
+    projected_bills_count: summary.projectedBillsCount,
+    combined_pending_bills_cents: summary.pendingBillsCents + summary.projectedBillsCents,
+    combined_pending_bills: money(summary.pendingBillsCents + summary.projectedBillsCents).amount,
   });
 });

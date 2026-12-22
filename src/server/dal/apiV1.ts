@@ -8,6 +8,7 @@ import type { NewTransactionInput, PossibleDuplicate, WalletContext } from './co
 import { createTransaction, type Transaction } from './transactions';
 // Implementação de T3.6 (dono único de `dal/bills.ts`) — não duplicar aqui.
 import { getBillTotals } from './bills';
+import { listProjectedInstallments } from './debts';
 
 /**
  * Consultas e comandos específicos da API v1 (§3.3) — leitura agregada,
@@ -450,6 +451,9 @@ export interface ApiSummary {
   pendingBillsCount: number;
   overdueBillsCents: number;
   overdueBillsCount: number;
+  /** Parcelas futuras de dívidas ainda não materializadas (ver `dal/debts.ts`). */
+  projectedBillsCents: number;
+  projectedBillsCount: number;
 }
 
 /**
@@ -486,6 +490,8 @@ export async function getApiSummary(
     pendingBillsCount: 0,
     overdueBillsCents: 0,
     overdueBillsCount: 0,
+    projectedBillsCents: 0,
+    projectedBillsCount: 0,
   };
 
   if (params.groupBy === 'category') {
@@ -534,6 +540,15 @@ export async function getApiSummary(
   summary.pendingBillsCount = billTotals.pendingCount;
   summary.overdueBillsCents = billTotals.overdueCents;
   summary.overdueBillsCount = billTotals.overdueCount;
+
+  // Parcelas futuras de dívidas que ainda não viraram `bills` reais — uma
+  // por mês, dentro de [from, to]; a parcela já acionável está em `bills`
+  // (getBillTotals acima) e não entra aqui de novo.
+  const projected = await listProjectedInstallments(ctx, { dueUntil: params.to });
+  const projectedInRange = projected.filter((p) => p.dueDate >= params.from && p.dueDate <= params.to);
+  summary.projectedBillsCents = projectedInRange.reduce((sum, p) => sum + p.amountCents, 0);
+  summary.projectedBillsCount = projectedInRange.length;
+
   return summary;
 }
 
