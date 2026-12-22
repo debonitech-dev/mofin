@@ -12,6 +12,33 @@ import { listAccounts } from '@/server/dal/accounts';
 import { listBills, type BillView } from '@/server/dal/bills';
 import { listCategoriesFlat } from '@/server/dal/categories';
 import { requireWalletContext } from '@/server/dal/context';
+import { listProjectedInstallments } from '@/server/dal/debts';
+
+/** Linha exibida na lista: uma conta real (`bills`) ou uma parcela futura de
+ * dívida ainda não materializada (projetada no servidor a partir do saldo). */
+interface Row {
+  key: string;
+  billId: string | null;
+  description: string;
+  dueDate: string;
+  amountCents: number;
+  categoryName: string | null;
+  isOverdue: boolean;
+  projected: boolean;
+}
+
+function billToRow(bill: BillView): Row {
+  return {
+    key: bill.id,
+    billId: bill.id,
+    description: bill.description,
+    dueDate: bill.dueDate,
+    amountCents: bill.amountCents,
+    categoryName: bill.category?.name ?? null,
+    isOverdue: bill.isOverdue,
+    projected: false,
+  };
+}
 
 const STATUS_LABELS: Record<BillView['status'], string> = {
   pending: 'Pendente',
@@ -45,21 +72,37 @@ export default async function ContasAPagarPage({
   const ctx = await requireWalletContext();
   const today = todayIso();
 
-  const [monthBills, overdue, accounts, expenseCategories] = await Promise.all([
+  const [monthBills, overdue, accounts, expenseCategories, projected] = await Promise.all([
     listBills(ctx, { status: 'pending', today, dueFrom: monthStart, dueUntil: monthEnd, limit: 200 }),
     // Vencidas aparecem sempre, independente do mês em navegação, para não sumir da vista.
     listBills(ctx, { status: 'overdue', today, limit: 200 }),
     listAccounts(ctx),
     listCategoriesFlat(ctx, { kind: 'expense' }),
+    // Parcelas futuras de dívidas ainda não materializadas como `bills` —
+    // a próxima parcela (acionável) já vem em `monthBills` normalmente.
+    listProjectedInstallments(ctx, { dueUntil: monthEnd }),
   ]);
 
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
   const categoryOptions = expenseCategories.map((c) => ({ id: c.id, name: c.name }));
   const overdueIds = new Set(overdue.map((b) => b.id));
-  const sorted = [...monthBills]
-    .filter((b) => !overdueIds.has(b.id))
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const sortedOverdue = [...overdue].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const projectedRows: Row[] = projected
+    .filter((p) => p.dueDate >= monthStart && p.dueDate <= monthEnd)
+    .map((p) => ({
+      key: `projected-${p.debtId}-${p.dueDate}`,
+      billId: null,
+      description: `Parcela: ${p.name}`,
+      dueDate: p.dueDate,
+      amountCents: p.amountCents,
+      categoryName: p.categoryName,
+      isOverdue: false,
+      projected: true,
+    }));
+  const sorted = [
+    ...monthBills.filter((b) => !overdueIds.has(b.id)).map(billToRow),
+    ...projectedRows,
+  ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const sortedOverdue = [...overdue].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map(billToRow);
   const totalCents = sorted.reduce((sum, b) => sum + b.amountCents, 0) + sortedOverdue.reduce((sum, b) => sum + b.amountCents, 0);
 
   return (
@@ -109,12 +152,20 @@ export default async function ContasAPagarPage({
   );
 }
 
-function BillList({ bills }: { bills: BillView[] }) {
+function BillList({ bills }: { bills: Row[] }) {
   return (
     <ul className="space-y-3">
       {bills.map((bill) => (
-        <li key={bill.id}>
-          <Card className={bill.isOverdue ? 'border-destructive/50 bg-destructive/5' : undefined}>
+        <li key={bill.key}>
+          <Card
+            className={
+              bill.isOverdue
+                ? 'border-destructive/50 bg-destructive/5'
+                : bill.projected
+                  ? 'border-dashed opacity-80'
+                  : undefined
+            }
+          >
             <CardContent className="flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -124,17 +175,22 @@ function BillList({ bills }: { bills: BillView[] }) {
                       Vencida
                     </Badge>
                   ) : null}
+                  {bill.projected ? (
+                    <Badge variant="secondary" className="shrink-0">
+                      Projetada
+                    </Badge>
+                  ) : null}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Vence em {formatIsoDate(bill.dueDate)}
-                  {bill.category ? ` · ${bill.category.name}` : ''}
+                  {bill.categoryName ? ` · ${bill.categoryName}` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
                 <p className={`font-mono text-sm font-semibold ${bill.isOverdue ? 'text-destructive' : 'text-foreground'}`}>
                   {formatBRL(bill.amountCents)}
                 </p>
-                <BillActions billId={bill.id} />
+                {bill.billId ? <BillActions billId={bill.billId} /> : null}
               </div>
             </CardContent>
           </Card>
