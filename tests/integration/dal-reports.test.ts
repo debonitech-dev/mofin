@@ -152,7 +152,9 @@ describe('dal/reports — getMonthlyIncomeExpense (AC7 barras)', () => {
 
   it('mês de referência sem nenhum lançamento aparece zerado', async () => {
     const months = await getMonthlyIncomeExpense(ctx, { reference: '2031-06', monthsBack: 1 });
-    expect(months).toEqual([{ month: '2031-06', incomeCents: 0, expenseCents: 0 }]);
+    expect(months).toEqual([
+      { month: '2031-06', incomeCents: 0, expenseCents: 0, pendingExpenseCents: 0 },
+    ]);
   });
 });
 

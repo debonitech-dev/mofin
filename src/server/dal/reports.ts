@@ -2,6 +2,7 @@ import 'server-only';
 import { sql } from 'drizzle-orm';
 import { listAccounts } from './accounts';
 import type { WalletContext } from './context';
+import { listProjectedInstallments } from './debts';
 
 /**
  * Relatórios agregados do dashboard (T3.4). Todas as queries filtram por
@@ -44,6 +45,8 @@ export interface CategoryBreakdownSlice {
   categoryName: string;
   color: string | null;
   amountCents: number;
+  /** Contas a pagar pendentes + parcelas projetadas de dívidas, ainda não lançadas. */
+  pendingAmountCents: number;
 }
 
 interface CategoryBreakdownRow {
@@ -54,35 +57,106 @@ interface CategoryBreakdownRow {
   amountCents: number | string;
 }
 
-/** Soma de despesas por categoria no mês informado (`YYYY-MM`), maior → menor. */
+interface PendingBillsByCategoryRow {
+  [column: string]: unknown;
+  categoryId: string | null;
+  categoryName: string;
+  color: string | null;
+  pendingCents: number | string;
+}
+
+/**
+ * Soma de despesas por categoria no mês informado (`YYYY-MM`), maior → menor.
+ * Inclui também, por categoria, o que ainda está pendente (contas a pagar não
+ * liquidadas + parcelas projetadas de dívidas) — nunca somado ao `amountCents`
+ * realizado, para o dashboard poder distinguir visualmente os dois. Uma
+ * conta liquidada vira `transactions` e some de `pendingAmountCents` (não
+ * duplica: a mesma fonte nunca aparece nos dois ao mesmo tempo).
+ */
 export async function getCategoryBreakdown(
   ctx: WalletContext,
   month: string,
 ): Promise<CategoryBreakdownSlice[]> {
   const { from, to } = monthRange(month);
-  const result = (await ctx.db.execute(sql`
-    select
-      t.category_id as "categoryId",
-      coalesce(c.name, 'Sem categoria') as "categoryName",
-      c.color as "color",
-      sum(t.amount_cents) as "amountCents"
-    from transactions t
-    left join categories c on c.id = t.category_id and c.wallet_id = t.wallet_id
-    where t.wallet_id = ${ctx.walletId}
-      and t.deleted_at is null
-      and t.type = 'expense'
-      and t.occurred_on >= ${from}
-      and t.occurred_on <= ${to}
-    group by t.category_id, c.name, c.color
-    order by sum(t.amount_cents) desc
-  `)) as unknown as { rows: CategoryBreakdownRow[] };
+  const [realizedResult, pendingBillsResult, projectedInstallments] = await Promise.all([
+    ctx.db.execute(sql`
+      select
+        t.category_id as "categoryId",
+        coalesce(c.name, 'Sem categoria') as "categoryName",
+        c.color as "color",
+        sum(t.amount_cents) as "amountCents"
+      from transactions t
+      left join categories c on c.id = t.category_id and c.wallet_id = t.wallet_id
+      where t.wallet_id = ${ctx.walletId}
+        and t.deleted_at is null
+        and t.type = 'expense'
+        and t.occurred_on >= ${from}
+        and t.occurred_on <= ${to}
+      group by t.category_id, c.name, c.color
+      order by sum(t.amount_cents) desc
+    `) as unknown as Promise<{ rows: CategoryBreakdownRow[] }>,
+    ctx.db.execute(sql`
+      select
+        b.category_id as "categoryId",
+        coalesce(c.name, 'Sem categoria') as "categoryName",
+        c.color as "color",
+        sum(b.amount_cents) as "pendingCents"
+      from bills b
+      left join categories c on c.id = b.category_id and c.wallet_id = b.wallet_id
+      where b.wallet_id = ${ctx.walletId}
+        and b.status = 'pending'
+        and b.due_date >= ${from}
+        and b.due_date <= ${to}
+      group by b.category_id, c.name, c.color
+    `) as unknown as Promise<{ rows: PendingBillsByCategoryRow[] }>,
+    listProjectedInstallments(ctx, { dueUntil: to }),
+  ]);
 
-  return result.rows.map((row) => ({
-    categoryId: row.categoryId,
-    categoryName: row.categoryName,
-    color: row.color,
-    amountCents: Number(row.amountCents),
-  }));
+  const slices = new Map<string, CategoryBreakdownSlice>();
+  const keyOf = (categoryId: string | null) => categoryId ?? '__none__';
+
+  for (const row of realizedResult.rows) {
+    slices.set(keyOf(row.categoryId), {
+      categoryId: row.categoryId,
+      categoryName: row.categoryName,
+      color: row.color,
+      amountCents: Number(row.amountCents),
+      pendingAmountCents: 0,
+    });
+  }
+
+  for (const row of pendingBillsResult.rows) {
+    const key = keyOf(row.categoryId);
+    const existing = slices.get(key);
+    if (existing) existing.pendingAmountCents += Number(row.pendingCents);
+    else
+      slices.set(key, {
+        categoryId: row.categoryId,
+        categoryName: row.categoryName,
+        color: row.color,
+        amountCents: 0,
+        pendingAmountCents: Number(row.pendingCents),
+      });
+  }
+
+  for (const installment of projectedInstallments) {
+    if (installment.dueDate < from || installment.dueDate > to) continue;
+    const key = keyOf(installment.categoryId);
+    const existing = slices.get(key);
+    if (existing) existing.pendingAmountCents += installment.amountCents;
+    else
+      slices.set(key, {
+        categoryId: installment.categoryId,
+        categoryName: installment.categoryName,
+        color: null,
+        amountCents: 0,
+        pendingAmountCents: installment.amountCents,
+      });
+  }
+
+  return [...slices.values()].sort(
+    (a, b) => b.amountCents + b.pendingAmountCents - (a.amountCents + a.pendingAmountCents),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -94,6 +168,8 @@ export interface MonthlyIncomeExpense {
   month: string;
   incomeCents: number;
   expenseCents: number;
+  /** Contas a pagar pendentes + parcelas projetadas de dívidas, no mês. */
+  pendingExpenseCents: number;
 }
 
 interface MonthlyTotalsRow {
@@ -103,9 +179,18 @@ interface MonthlyTotalsRow {
   amountCents: number | string;
 }
 
+interface MonthlyPendingBillsRow {
+  [column: string]: unknown;
+  month: string;
+  pendingCents: number | string;
+}
+
 /**
  * Receitas e despesas somadas por mês, para os `monthsBack` meses terminados
  * no mês de `reference` (inclusive). Meses sem lançamento aparecem com 0.
+ * `pendingExpenseCents` soma contas a pagar ainda não liquidadas + parcelas
+ * projetadas de dívidas que caem em cada mês — nunca somado a `expenseCents`
+ * (uma conta liquidada vira `transactions` e sai do pendente, sem duplicar).
  */
 export async function getMonthlyIncomeExpense(
   ctx: WalletContext,
@@ -117,27 +202,53 @@ export async function getMonthlyIncomeExpense(
   const firstMonthStart = monthRange(months[0]!).from;
   const lastMonthEnd = monthRange(months[months.length - 1]!).to;
 
-  const result = (await ctx.db.execute(sql`
-    select
-      to_char(date_trunc('month', t.occurred_on::date), 'YYYY-MM') as "month",
-      t.type as "type",
-      sum(t.amount_cents) as "amountCents"
-    from transactions t
-    where t.wallet_id = ${ctx.walletId}
-      and t.deleted_at is null
-      and t.type in ('income', 'expense')
-      and t.occurred_on >= ${firstMonthStart}
-      and t.occurred_on <= ${lastMonthEnd}
-    group by 1, 2
-  `)) as unknown as { rows: MonthlyTotalsRow[] };
+  const [result, pendingBillsResult, projectedInstallments] = await Promise.all([
+    ctx.db.execute(sql`
+      select
+        to_char(date_trunc('month', t.occurred_on::date), 'YYYY-MM') as "month",
+        t.type as "type",
+        sum(t.amount_cents) as "amountCents"
+      from transactions t
+      where t.wallet_id = ${ctx.walletId}
+        and t.deleted_at is null
+        and t.type in ('income', 'expense')
+        and t.occurred_on >= ${firstMonthStart}
+        and t.occurred_on <= ${lastMonthEnd}
+      group by 1, 2
+    `) as unknown as Promise<{ rows: MonthlyTotalsRow[] }>,
+    ctx.db.execute(sql`
+      select
+        to_char(date_trunc('month', b.due_date::date), 'YYYY-MM') as "month",
+        sum(b.amount_cents) as "pendingCents"
+      from bills b
+      where b.wallet_id = ${ctx.walletId}
+        and b.status = 'pending'
+        and b.due_date >= ${firstMonthStart}
+        and b.due_date <= ${lastMonthEnd}
+      group by 1
+    `) as unknown as Promise<{ rows: MonthlyPendingBillsRow[] }>,
+    listProjectedInstallments(ctx, { dueUntil: lastMonthEnd }),
+  ]);
 
-  const byMonth = new Map<string, { incomeCents: number; expenseCents: number }>();
-  for (const m of months) byMonth.set(m, { incomeCents: 0, expenseCents: 0 });
+  const byMonth = new Map<
+    string,
+    { incomeCents: number; expenseCents: number; pendingExpenseCents: number }
+  >();
+  for (const m of months) byMonth.set(m, { incomeCents: 0, expenseCents: 0, pendingExpenseCents: 0 });
   for (const row of result.rows) {
     const bucket = byMonth.get(row.month);
     if (!bucket) continue;
     if (row.type === 'income') bucket.incomeCents = Number(row.amountCents);
     else bucket.expenseCents = Number(row.amountCents);
+  }
+  for (const row of pendingBillsResult.rows) {
+    const bucket = byMonth.get(row.month);
+    if (bucket) bucket.pendingExpenseCents += Number(row.pendingCents);
+  }
+  for (const installment of projectedInstallments) {
+    if (installment.dueDate < firstMonthStart || installment.dueDate > lastMonthEnd) continue;
+    const bucket = byMonth.get(installment.dueDate.slice(0, 7));
+    if (bucket) bucket.pendingExpenseCents += installment.amountCents;
   }
 
   return months.map((month) => ({ month, ...byMonth.get(month)! }));

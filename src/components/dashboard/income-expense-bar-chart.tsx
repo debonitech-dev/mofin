@@ -8,6 +8,8 @@ export interface IncomeExpenseDatum {
   month: string;
   incomeCents: number;
   expenseCents: number;
+  /** Contas a pagar pendentes + parcelas projetadas de dívidas, no mês. */
+  pendingExpenseCents: number;
 }
 
 function formatMonthTick(month: string): string {
@@ -24,6 +26,7 @@ function toChartData(data: IncomeExpenseDatum[]) {
     monthLabel: formatMonthTick(d.month),
     incomeValue: d.incomeCents / 100,
     expenseValue: d.expenseCents / 100,
+    pendingExpenseValue: d.pendingExpenseCents / 100,
   }));
 }
 
@@ -53,11 +56,28 @@ function Chart({ data, minWidthClassName }: { data: IncomeExpenseDatum[]; minWid
               }}
               itemStyle={{ color: 'var(--popover-foreground)' }}
               labelStyle={{ color: 'var(--muted-foreground)' }}
-              formatter={(value) => formatBRL(Math.round(Number(value) * 100))}
+              formatter={(value, name) => [formatBRL(Math.round(Number(value) * 100)), name]}
               labelFormatter={(label) => String(label)}
             />
             <Bar dataKey="incomeValue" name="Receitas" fill="var(--income)" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="expenseValue" name="Despesas" fill="var(--destructive)" radius={[4, 4, 0, 0]} />
+            <Bar
+              dataKey="expenseValue"
+              name="Despesas"
+              stackId="expenses"
+              fill="var(--destructive)"
+              radius={[4, 4, 0, 0]}
+            />
+            <Bar
+              dataKey="pendingExpenseValue"
+              name="Despesas previstas"
+              stackId="expenses"
+              fill="var(--destructive)"
+              fillOpacity={0.35}
+              stroke="var(--destructive)"
+              strokeOpacity={0.6}
+              strokeDasharray="3 2"
+              radius={[4, 4, 0, 0]}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
