@@ -264,6 +264,8 @@ export const patchBillSchema = z.discriminatedUnion('status', [
     })
     .strict(),
   z.object({ status: z.literal('canceled') }).strict(),
+  /** Edita o valor de uma conta pendente (ver `dal/bills.ts` `editBillAmount`). */
+  z.object({ status: z.literal('pending'), amount_cents: z.number().int().positive() }).strict(),
 ]);
 
 // ---------------------------------------------------------------------------

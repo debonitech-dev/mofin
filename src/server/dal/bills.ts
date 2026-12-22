@@ -3,7 +3,7 @@ import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { billRecurrences, bills, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
 import type { NewTransactionInput, WalletContext } from './context';
-import { installmentAmountFor, nextDebtDueDate } from './debts';
+import { installmentAmountFor, nextDebtDueDate, updateDebt } from './debts';
 import { createTransaction } from './transactions';
 
 /**
@@ -383,6 +383,34 @@ export async function updateBill(ctx: WalletContext, id: string, patch: BillPatc
 // ---------------------------------------------------------------------------
 // Marcar como paga / cancelar
 // ---------------------------------------------------------------------------
+
+export type EditBillAmountResult =
+  | { outcome: 'not_found' }
+  | { outcome: 'conflict'; currentStatus: BillStatus }
+  | { outcome: 'updated'; bill: BillView };
+
+/**
+ * Edita o valor de uma conta pendente. Se for parcela de dívida (`debtId`),
+ * edita a política mensal da dívida (`updateDebt` com `monthlyAmountCents`)
+ * em vez da bill diretamente — recalcula o prazo/plano a partir do saldo
+ * devedor atual e ajusta esta parcela pendente com o valor novo (mesmo
+ * caminho da tela de Dívidas). Usada pela Server Action e pela API v1.
+ */
+export async function editBillAmount(ctx: WalletContext, billId: string, amountCents: number): Promise<EditBillAmountResult> {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const bill = await getBill(ctx, billId, today);
+  if (!bill) return { outcome: 'not_found' };
+  if (bill.status !== 'pending') return { outcome: 'conflict', currentStatus: bill.status };
+
+  if (bill.debtId) {
+    await updateDebt(ctx, bill.debtId, { monthlyAmountCents: amountCents });
+  } else {
+    await updateBill(ctx, billId, { amountCents });
+  }
+  const updated = await getBill(ctx, billId, today);
+  if (!updated) return { outcome: 'not_found' };
+  return { outcome: 'updated', bill: updated };
+}
 
 export type BillUpdateResult =
   | { outcome: 'not_found' }

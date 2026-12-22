@@ -473,6 +473,15 @@ describe('contas a pagar: resumo, pendências e PATCH', () => {
     expect(created.bill).toMatchObject({ status: 'pending', amount_cents: 9990, due_date: farDueDate });
     expect(created.category_status).toBe('matched');
 
+    // Editar o valor de uma conta avulsa (sem dívida) via PATCH — edita só a bill.
+    const editedAvulsa = await (
+      await billRoute.PATCH(
+        req(`/bills/${created.bill.id}`, { method: 'PATCH', key: ownerKey, body: { status: 'pending', amount_cents: 12000 } }),
+        { params: Promise.resolve({ id: created.bill.id }) },
+      )
+    ).json();
+    expect(editedAvulsa.bill.amount_cents).toBe(12000);
+
     const listed = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
     expect(listed.data.some((b: { id: string }) => b.id === created.bill.id)).toBe(true);
 
@@ -923,6 +932,26 @@ describe('GET/POST /api/v1/dividas e GET/PATCH/DELETE /api/v1/dividas/{id}', () 
     expect(patched.debt.monthly_amount.amount_cents).toBe(40000);
     // Parcela pendente recalculada com o plano novo, nunca maior que o saldo.
     expect(patched.debt.next_installment.amount_cents).toBe(40000);
+
+    // Editar o valor da parcela pendente direto por `PATCH /bills/{id}` (feature
+    // nova) recalcula a dívida inteira — mesmo efeito do PATCH em `/dividas/{id}`.
+    const pendingAfterPatch = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
+    const installmentBill = pendingAfterPatch.data.find((b: { category: { id: string } | null }) => b.category?.id === categoryId);
+    expect(installmentBill).toMatchObject({ amount_cents: 40000 });
+
+    const editedViaBill = await (
+      await billRoute.PATCH(
+        req(`/bills/${installmentBill.id}`, { method: 'PATCH', key: ownerKey, body: { status: 'pending', amount_cents: 60000 } }),
+        { params: Promise.resolve({ id: installmentBill.id }) },
+      )
+    ).json();
+    expect(editedViaBill.bill.amount_cents).toBe(60000);
+
+    const refreshedAfterBillEdit = await (
+      await dividaRoute.GET(req(`/dividas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })
+    ).json();
+    expect(refreshedAfterBillEdit.debt.monthly_amount.amount_cents).toBe(60000);
+    expect(refreshedAfterBillEdit.debt.next_installment.amount_cents).toBe(60000);
 
     const list = await (await dividasRoute.GET(req('/dividas', { key: ownerKey }), noParams)).json();
     expect(list.data.some((d: { id: string }) => d.id === id)).toBe(true);

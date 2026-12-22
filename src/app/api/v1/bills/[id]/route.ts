@@ -9,13 +9,16 @@ import {
   zodErrorMessage,
 } from '@/server/api/schemas';
 import { serializeBill } from '@/server/api/serialize';
-import { cancelBill, hardDeleteBill, markBillStatus } from '@/server/dal/bills';
+import { cancelBill, editBillAmount, hardDeleteBill, markBillStatus } from '@/server/dal/bills';
 
 /**
  * PATCH /api/v1/bills/{id} (escopo bills:write)
  * - `{"status":"paid","paid_date"?,"account_id"?}` ⇒ cria o lançamento real
  *   (despesa, via `createTransaction`) e linka em `paid_transaction_id`.
  * - `{"status":"canceled"}` ⇒ cancela uma conta pendente.
+ * - `{"status":"pending","amount_cents"}` ⇒ edita o valor de uma conta
+ *   pendente. Se for parcela de dívida, recalcula o prazo da dívida
+ *   inteira (ver `dal/bills.ts` `editBillAmount`).
  *
  * Idempotência: natural pelo estado — repetir "paid" numa conta já paga
  * responde 200 com o mesmo `paid_transaction_id` (nenhum lançamento novo);
@@ -34,6 +37,19 @@ export const PATCH = apiRoute<{ id: string }>('v1.bills.update', 'bills:write', 
 
   const today = todayIso();
   const body = parsed.data;
+
+  if (body.status === 'pending') {
+    const result = await editBillAmount(auth.ctx, idParsed.data.id, body.amount_cents);
+    switch (result.outcome) {
+      case 'not_found':
+        return apiNotFound();
+      case 'conflict':
+        return apiError(409, 'invalid_transition', `Conta está com status "${result.currentStatus}".`);
+      default:
+        return apiSuccess({ bill: serializeBill(result.bill, today) });
+    }
+  }
+
   let change: Parameters<typeof markBillStatus>[2];
   if (body.status === 'paid') {
     // Marcar como paga sempre cria o lançamento real: `bills:write` sozinho

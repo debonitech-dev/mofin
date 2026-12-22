@@ -438,6 +438,16 @@ curl -s -X PATCH https://<app>.vercel.app/api/v1/bills/7c1e0000-0000-4000-8000-0
   -d '{ "status": "paid", "paid_date": "2026-12-20" }'
 ```
 
+**Editar o valor de uma conta pendente** (`{"status":"pending","amount_cents"}`), exige só `bills:write`:
+
+```json
+{ "status": "pending", "amount_cents": 25000 }
+```
+
+- Só funciona em contas com `status: "pending"` (outro status ⇒ `409 invalid_transition`).
+- Se a conta é parcela de uma dívida (`debt_id`), edita a política mensal da dívida inteira: recalcula o prazo (data prevista de quitação) a partir do saldo devedor atual e ajusta esta parcela com o valor novo — mesmo efeito de editar o aporte mensal na tela de Dívidas. Numa conta avulsa, edita só o valor dela.
+- Não cria lançamento nenhum (diferente de `"status":"paid"`).
+
 Resposta `200`: `{ "bill": { … status "paid", "paid_transaction_id": "…" }, "changed": true }`.
 
 Um ID inválido ou de outra carteira responde `404 not_found`.

@@ -3,9 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { parseBRL } from '@/lib/money';
-import { createBill, getBill, markBillStatus, updateBill } from '@/server/dal/bills';
+import { createBill, editBillAmount, markBillStatus } from '@/server/dal/bills';
 import { requireWalletContext } from '@/server/dal/context';
-import { updateDebt } from '@/server/dal/debts';
 import { createRateLimiter } from '@/server/security/ratelimit';
 
 /**
@@ -123,21 +122,15 @@ export async function editBillAction(billId: string, amount: string): Promise<{ 
   if (amountCents <= 0) return { ok: false, message: 'O valor precisa ser maior que zero.' };
 
   try {
-    const bill = await getBill(ctx, id.data, todayIsoSaoPaulo());
-    if (!bill) return { ok: false, message: 'Conta não encontrada.' };
-    if (bill.status !== 'pending') return { ok: false, message: 'Só é possível editar uma conta pendente.' };
-
-    if (bill.debtId) {
-      await updateDebt(ctx, bill.debtId, { monthlyAmountCents: amountCents });
-      revalidatePath('/dividas');
-    } else {
-      await updateBill(ctx, id.data, { amountCents });
-    }
+    const result = await editBillAmount(ctx, id.data, amountCents);
+    if (result.outcome === 'not_found') return { ok: false, message: 'Conta não encontrada.' };
+    if (result.outcome === 'conflict') return { ok: false, message: 'Só é possível editar uma conta pendente.' };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : 'Não foi possível editar a conta.' };
   }
 
   revalidatePath('/contas-a-pagar');
+  revalidatePath('/dividas');
   return { ok: true };
 }
 
