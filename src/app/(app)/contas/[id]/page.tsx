@@ -6,6 +6,7 @@ import { ArchiveButton } from '@/components/forms/archive-button';
 import { EditAccountDialog } from '@/components/forms/edit-account-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { archiveAccountAction } from '@/server/actions/accounts';
 import { getAccount } from '@/server/dal/accounts';
@@ -60,13 +61,13 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
                 {ACCOUNT_TYPE_LABELS[account.type] ?? account.type}
               </p>
             </div>
-            <p
-              className={`money-value font-mono text-xl font-semibold ${
+            <MoneyValue
+              className={`font-mono text-xl font-semibold ${
                 account.balanceCents < 0 ? 'text-destructive' : 'text-foreground'
               }`}
             >
               {formatBRL(account.balanceCents)}
-            </p>
+            </MoneyValue>
           </div>
 
           {account.type === 'credit_card' ? (
@@ -74,7 +75,11 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
               <div>
                 <p className="text-xs text-muted-foreground">Limite</p>
                 <p className="font-medium">
-                  {account.creditLimitCents != null ? formatBRL(account.creditLimitCents) : '—'}
+                  {account.creditLimitCents != null ? (
+                    <MoneyValue>{formatBRL(account.creditLimitCents)}</MoneyValue>
+                  ) : (
+                    '—'
+                  )}
                 </p>
               </div>
               <div>
@@ -130,8 +135,9 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
                           : 'text-foreground'
                     }`}
                   >
-                    {t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'}{' '}
-                    {formatBRL(t.amountCents)}
+                    <MoneyValue>
+                      {`${t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'} ${formatBRL(t.amountCents)}`}
+                    </MoneyValue>
                   </span>
                 </Link>
               </li>

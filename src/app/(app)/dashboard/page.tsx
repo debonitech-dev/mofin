@@ -4,6 +4,7 @@ import { BudgetAlertBanner } from '@/components/budget-alert-banner';
 import { BudgetProgressList } from '@/components/dashboard/budget-progress-list';
 import { CategoryDonutChart } from '@/components/dashboard/category-donut-chart';
 import { IncomeExpenseBarChart } from '@/components/dashboard/income-expense-bar-chart';
+import { MoneyValue } from '@/components/money-value';
 import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatBRL } from '@/lib/money';
@@ -80,7 +81,7 @@ export default async function DashboardPage({
             <CardTitle>Saldo total</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="money-value font-mono text-xl font-semibold">{formatBRL(balance.totalCents)}</p>
+            <MoneyValue className="font-mono text-xl font-semibold">{formatBRL(balance.totalCents)}</MoneyValue>
           </CardContent>
         </Card>
         {balance.accounts.map((account, i) => (
@@ -95,9 +96,9 @@ export default async function DashboardPage({
               <CardTitle className="truncate">{account.name}</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="money-value truncate font-mono text-base font-semibold">
+              <MoneyValue className="truncate font-mono text-base font-semibold">
                 {formatBRL(account.balanceCents)}
-              </p>
+              </MoneyValue>
             </CardContent>
           </Card>
         ))}
@@ -112,7 +113,7 @@ export default async function DashboardPage({
             <CardTitle>Contas a pagar no mês</CardTitle>
           </CardHeader>
           <CardContent className="flex items-center justify-between gap-2">
-            <p className="font-mono text-xl font-semibold">{formatBRL(billTotals.pendingCents)}</p>
+            <MoneyValue className="font-mono text-xl font-semibold">{formatBRL(billTotals.pendingCents)}</MoneyValue>
             <p className="text-sm text-muted-foreground">
               {billTotals.pendingCount} pendente{billTotals.pendingCount === 1 ? '' : 's'}
               {billTotals.overdueCount > 0
@@ -186,8 +187,9 @@ export default async function DashboardPage({
                             : 'text-foreground'
                       }`}
                     >
-                      {t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'}{' '}
-                      {formatBRL(t.amountCents)}
+                      <MoneyValue>
+                        {`${t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'} ${formatBRL(t.amountCents)}`}
+                      </MoneyValue>
                     </span>
                   </Link>
                 </li>

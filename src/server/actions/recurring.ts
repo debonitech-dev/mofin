@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { parseBRL } from '@/lib/money';
+import { isOccurredOnInRange } from '@/server/api/schemas';
 import { requireWalletContext } from '@/server/dal/context';
 import {
   createRecurringRule,
@@ -53,7 +54,10 @@ const baseFields = {
   endDate: optionalIsoDate,
 };
 
-const createSchema = z.object({ ...baseFields, startDate: isoDate });
+const createSchema = z.object({
+  ...baseFields,
+  startDate: isoDate.refine((v) => isOccurredOnInRange(v), 'Data inválida.'),
+});
 const updateSchema = z.object({ id: z.uuid(), ...baseFields });
 
 export type RecurringFormState =

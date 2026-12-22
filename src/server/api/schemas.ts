@@ -419,9 +419,17 @@ export const createRecurringRuleSchema = z
     amount_cents: z.number().int().optional(),
     description: z.string().trim().min(1).max(200),
     frequency: z.enum(RECURRING_FREQUENCIES),
-    interval: z.number().int().min(1).optional(),
+    // Cap em 365: sem isso, um `interval` gigante some com a amplitude de
+    // avanço por iteração, mas não limita quantas ocorrências o cron
+    // materializa de uma vez (ver MAX_RECURRING_OCCURRENCES_PER_RUN).
+    interval: z.number().int().min(1).max(365).optional(),
     day_of_month: z.number().int().min(1).max(31).optional(),
-    start_date: isoDateSchema,
+    // Mesma faixa de `isOccurredOnInRange` usada para a data de competência
+    // de um lançamento: uma `start_date` muito antiga (ex.: ano 0100) faz o
+    // cron tentar materializar dezenas de milhares de ocorrências de uma vez.
+    start_date: isoDateSchema.refine((v) => isOccurredOnInRange(v), {
+      message: 'start_date deve estar entre 3 anos atrás e 1 ano à frente de hoje.',
+    }),
     end_date: isoDateSchema.optional(),
   })
   .strict()
@@ -439,7 +447,7 @@ export const patchRecurringRuleSchema = z
     amount_cents: z.number().int().optional(),
     description: z.string().trim().min(1).max(200).optional(),
     frequency: z.enum(RECURRING_FREQUENCIES).optional(),
-    interval: z.number().int().min(1).optional(),
+    interval: z.number().int().min(1).max(365).optional(),
     day_of_month: z.number().int().min(1).max(31).nullable().optional(),
     end_date: isoDateSchema.nullable().optional(),
     active: z.boolean().optional(),
@@ -584,7 +592,7 @@ export const registerDebtPaymentSchema = z
   .object({
     amount: z.string().trim().min(1).max(32).optional(),
     amount_cents: z.number().int().optional(),
-    paid_on: isoDateSchema.optional(),
+    paid_on: isoDateSchema.refine((v) => isOccurredOnInRange(v), 'paid_on fora do intervalo permitido.').optional(),
     account_id: z.uuid().optional(),
   })
   .strict()

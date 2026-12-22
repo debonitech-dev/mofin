@@ -36,6 +36,11 @@ export const PATCH = apiRoute<{ id: string }>('v1.bills.update', 'bills:write', 
   const body = parsed.data;
   let change: Parameters<typeof markBillStatus>[2];
   if (body.status === 'paid') {
+    // Marcar como paga sempre cria o lançamento real: `bills:write` sozinho
+    // deixaria uma chave "só para contas a pagar" lançar despesas arbitrárias.
+    if (!auth.scopes.includes('transactions:write')) {
+      return apiError(403, 'forbidden', 'Marcar como paga requer também o escopo transactions:write.');
+    }
     const paidDate = body.paid_date ?? today;
     if (!isOccurredOnInRange(paidDate, today)) {
       return apiError(400, 'invalid_date', 'paid_date deve estar entre hoje−3 anos e hoje+1 ano.');

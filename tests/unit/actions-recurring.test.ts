@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { users, wallets } from '@/server/db/schema';
+import { todayIso } from '@/server/api/schemas';
 import { createAccount } from '@/server/dal/accounts';
 import { createTestWalletContext, registerSessionUserResolver } from '@/server/dal/context';
 import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
@@ -54,7 +55,7 @@ describe('server/actions/recurring', () => {
         amount: '0',
         description: 'Netflix',
         frequency: 'monthly',
-        startDate: '2030-01-05',
+        startDate: todayIso(),
       }),
     );
     expect(result).toMatchObject({ status: 'error', message: 'O valor precisa ser maior que zero.' });
@@ -71,7 +72,7 @@ describe('server/actions/recurring', () => {
         description: 'Streaming Actions',
         frequency: 'monthly',
         dayOfMonth: '15',
-        startDate: '2030-01-05',
+        startDate: todayIso(),
       }),
     );
     expect(ok).toEqual({ status: 'ok' });
@@ -90,7 +91,7 @@ describe('server/actions/recurring', () => {
         description: 'Semanal Actions',
         frequency: 'weekly',
         dayOfMonth: '20', // ignorado para frequência semanal
-        startDate: '2030-01-05',
+        startDate: todayIso(),
       }),
     );
     expect(weekly).toEqual({ status: 'ok' });
@@ -108,7 +109,7 @@ describe('server/actions/recurring', () => {
         amount: '10,00',
         description: 'x',
         frequency: 'monthly',
-        startDate: '2030-01-05',
+        startDate: todayIso(),
       }),
     );
     expect(result).toMatchObject({ status: 'error', message: 'Conta não encontrada.' });

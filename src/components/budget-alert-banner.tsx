@@ -1,6 +1,7 @@
 import { AlertTriangle } from 'lucide-react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { currentBudgetMonth, getBudgetStatus } from '@/server/dal/budgets';
 import { requireWalletContext } from '@/server/dal/context';
@@ -38,7 +39,8 @@ export async function BudgetAlertBanner({ className }: { className?: string }) {
           <AlertTriangle aria-hidden="true" />
           <AlertTitle>Orçamento de {status.categoryName} estourado</AlertTitle>
           <AlertDescription>
-            {formatBRL(status.spentCents)} de {formatBRL(status.limitCents)} ({status.ratioPct}% do
+            <MoneyValue>{formatBRL(status.spentCents)}</MoneyValue> de{' '}
+            <MoneyValue>{formatBRL(status.limitCents)}</MoneyValue> ({status.ratioPct}% do
             limite) neste mês.
           </AlertDescription>
         </Alert>
@@ -48,7 +50,8 @@ export async function BudgetAlertBanner({ className }: { className?: string }) {
           <AlertTriangle aria-hidden="true" />
           <AlertTitle>Orçamento de {status.categoryName} perto do limite</AlertTitle>
           <AlertDescription>
-            {formatBRL(status.spentCents)} de {formatBRL(status.limitCents)} ({status.ratioPct}% do
+            <MoneyValue>{formatBRL(status.spentCents)}</MoneyValue> de{' '}
+            <MoneyValue>{formatBRL(status.limitCents)}</MoneyValue> ({status.ratioPct}% do
             limite) neste mês.
           </AlertDescription>
         </Alert>

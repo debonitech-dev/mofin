@@ -272,14 +272,23 @@
     box-shadow: var(--shadow-elevated);
   }
 
-  /* Botão "olho" (ver hide-values-toggle.tsx): oculta valores monetários
-     com blur (padrão de app bancário), sem desmontar o DOM nem reformatar
-     o número — menor custo e nenhum flash de conteúdo trocado. */
+  /* Botão "olho" (ver hide-values-toggle.tsx e money-value.tsx): troca o
+     valor real por asteriscos (estilo campo de senha) via CSS puro — os
+     dois textos (real e máscara) já nascem no DOM, e só a classe em
+     <html> decide qual aparece. Sem JS por valor, sem flash de conteúdo
+     trocado, sem reformatar o número. */
   .money-value {
-    transition: filter 150ms ease-out;
+    display: inline-block;
   }
-  html.hide-values .money-value {
-    filter: blur(7px);
+  .money-value__mask {
+    display: none;
+  }
+  html.hide-values .money-value__real {
+    display: none;
+  }
+  html.hide-values .money-value__mask {
+    display: inline;
+    letter-spacing: 0.15em;
     user-select: none;
   }
 }

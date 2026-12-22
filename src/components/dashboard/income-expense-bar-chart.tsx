@@ -1,6 +1,7 @@
 'use client';
 
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 
 export interface IncomeExpenseDatum {
@@ -56,7 +57,10 @@ function Chart({ data, minWidthClassName }: { data: IncomeExpenseDatum[]; minWid
               }}
               itemStyle={{ color: 'var(--popover-foreground)' }}
               labelStyle={{ color: 'var(--muted-foreground)' }}
-              formatter={(value, name) => [formatBRL(Math.round(Number(value) * 100)), name]}
+              formatter={(value, name) => [
+                <MoneyValue key="value">{formatBRL(Math.round(Number(value) * 100))}</MoneyValue>,
+                name,
+              ]}
               labelFormatter={(label) => String(label)}
             />
             <Bar dataKey="incomeValue" name="Receitas" fill="var(--income)" radius={[4, 4, 0, 0]} />

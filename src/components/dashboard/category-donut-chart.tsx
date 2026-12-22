@@ -1,6 +1,7 @@
 'use client';
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 
 export interface CategoryDonutDatum {
@@ -102,7 +103,7 @@ export function CategoryDonutChart({ data }: { data: CategoryDonutDatum[] }) {
               }}
               itemStyle={{ color: 'var(--popover-foreground)' }}
               formatter={(value, name, item) => [
-                formatBRL(Number(value)),
+                <MoneyValue key="value">{formatBRL(Number(value))}</MoneyValue>,
                 `${name}${(item?.payload as DonutSegment | undefined)?.pending ? ' (previsto)' : ''}`,
               ]}
             />
@@ -111,7 +112,8 @@ export function CategoryDonutChart({ data }: { data: CategoryDonutDatum[] }) {
       </div>
       {totalPending > 0 ? (
         <p className="text-xs text-muted-foreground">
-          Inclui {formatBRL(totalPending)} em contas pendentes e parcelas previstas (tracejado no gráfico).
+          Inclui <MoneyValue>{formatBRL(totalPending)}</MoneyValue> em contas pendentes e parcelas previstas
+          (tracejado no gráfico).
         </p>
       ) : null}
       <ul className="space-y-1 text-xs">
@@ -135,7 +137,7 @@ export function CategoryDonutChart({ data }: { data: CategoryDonutDatum[] }) {
                   ) : null}
                 </span>
                 <span className="shrink-0 font-mono text-muted-foreground">
-                  {formatBRL(entryTotal)}
+                  <MoneyValue>{formatBRL(entryTotal)}</MoneyValue>
                   {total > 0 ? ` · ${Math.round((entryTotal / total) * 100)}%` : ''}
                 </span>
               </li>

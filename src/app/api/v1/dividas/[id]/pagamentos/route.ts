@@ -15,6 +15,12 @@ import { createTransaction } from '@/server/dal/transactions';
  * direto na categoria e reavalia se quitou.
  */
 export const POST = apiRoute<{ id: string }>('v1.dividas.pagamentos.create', 'debts:write', async (request, auth, params) => {
+  // Este endpoint sempre cria (ou paga) um lançamento real: `debts:write`
+  // sozinho deixaria uma chave "só para dívidas" lançar despesas arbitrárias.
+  if (!auth.scopes.includes('transactions:write')) {
+    return apiError(403, 'forbidden', 'Registrar pagamento requer também o escopo transactions:write.');
+  }
+
   const idParsed = idParamSchema.safeParse(params);
   if (!idParsed.success) return apiNotFound();
 

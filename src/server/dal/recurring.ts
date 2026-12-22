@@ -21,6 +21,9 @@ import { createTransaction } from './transactions';
  * passado.
  */
 
+/** Teto de ocorrências materializadas por regra em uma única execução do cron/fallback. */
+const MAX_RECURRING_OCCURRENCES_PER_RUN = 60;
+
 export type RecurringRule = typeof recurringRules.$inferSelect;
 
 export interface RecurringRuleView extends RecurringRule {
@@ -365,8 +368,18 @@ export async function materializeDueRecurring(
   let created = 0;
   for (const rule of rules) {
     let occurrence = rule.nextOccurrence;
+    let iterations = 0;
 
-    while (occurrence <= today && (!rule.endDate || occurrence <= rule.endDate)) {
+    // Teto defensivo: mesmo com `start_date` validada na criação, uma regra
+    // antiga (ou dados legados) não pode materializar dezenas de milhares de
+    // ocorrências numa única execução e travar o cron para as outras
+    // carteiras. `nextOccurrence` é salvo com o que já avançou, então o
+    // restante é retomado na próxima execução.
+    while (
+      occurrence <= today &&
+      (!rule.endDate || occurrence <= rule.endDate) &&
+      iterations++ < MAX_RECURRING_OCCURRENCES_PER_RUN
+    ) {
       // Autor da ocorrência = quem criou a regra (atribuição por pessoa,
       // §2.3), nunca quem disparou a materialização (cron ou visitante).
       const ruleCtx: WalletContext = { ...ctx, userId: rule.createdByUserId };

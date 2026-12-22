@@ -6,6 +6,7 @@ import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { diffDays, monthEndIso, todayIso } from '@/server/api/schemas';
 import { listAccounts } from '@/server/dal/accounts';
@@ -143,7 +144,7 @@ export default async function ContasAPagarPage({
         <Card>
           <CardContent className="flex items-center justify-between py-3">
             <p className="text-sm text-muted-foreground">Total pendente no mês</p>
-            <p className="font-mono text-base font-semibold">{formatBRL(totalCents)}</p>
+            <MoneyValue className="font-mono text-base font-semibold">{formatBRL(totalCents)}</MoneyValue>
           </CardContent>
         </Card>
       ) : null}
@@ -232,13 +233,13 @@ function BillList({ bills }: { bills: Row[] }) {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  <p
-                    className={`money-value font-mono text-sm font-semibold ${
+                  <MoneyValue
+                    className={`font-mono text-sm font-semibold ${
                       bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
                     }`}
                   >
                     {formatBRL(bill.amountCents)}
-                  </p>
+                  </MoneyValue>
                   {bill.billId ? <BillActions billId={bill.billId} /> : null}
                 </div>
               </CardContent>
@@ -279,7 +280,7 @@ async function ResolvedBillsSection({
             <span className="min-w-0 break-words text-muted-foreground">{bill.description}</span>
             <div className="flex shrink-0 items-center gap-2">
               <Badge variant="secondary">{STATUS_LABELS[bill.status]}</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{formatBRL(bill.amountCents)}</span>
+              <MoneyValue className="font-mono text-xs text-muted-foreground">{formatBRL(bill.amountCents)}</MoneyValue>
             </div>
           </li>
         ))}

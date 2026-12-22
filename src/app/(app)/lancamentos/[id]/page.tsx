@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { DeleteTransactionButton } from '@/components/forms/delete-transaction-button';
 import { TransactionForm } from '@/components/forms/transaction-form';
 import { Card, CardContent } from '@/components/ui/card';
+import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { listAccounts } from '@/server/dal/accounts';
 import { listCategoriesFlat } from '@/server/dal/categories';
@@ -108,7 +109,7 @@ function TransferDetail({
           </div>
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Valor</span>
-            <span className="font-mono font-semibold">{formatBRL(transfer.amountCents)}</span>
+            <MoneyValue className="font-mono font-semibold">{formatBRL(transfer.amountCents)}</MoneyValue>
           </div>
           <div className="flex items-center justify-between text-sm">
             <span className="text-muted-foreground">Data</span>

@@ -413,7 +413,7 @@ Categoria não encontrada por nome não bloqueia a criação. A conta fica sem c
 
 Escopo: `bills:write`. Muda o status de uma conta.
 
-**Marcar como paga:**
+**Marcar como paga** (`{"status":"paid", ...}`) exige também o escopo `transactions:write`, pois cria o lançamento real correspondente — `403 forbidden` sem ele. Cancelar (`{"status":"canceled"}`) exige só `bills:write`.
 
 ```json
 { "status": "paid", "paid_date": "2026-12-20", "account_id": "…" }
@@ -742,7 +742,7 @@ curl -s -X DELETE "https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-80
 
 ### POST /api/v1/dividas/{id}/pagamentos
 
-Escopo: `debts:write`. Registra um pagamento. Quando há parcela pendente, paga ESSA parcela — se o valor informado for diferente do previsto, a parcela é ajustada antes, o que já recalcula a próxima automaticamente (pagar mais encurta o prazo; pagar menos não quita a parcela, então pague o valor cheio para marcá-la como paga). Sem parcela pendente, lança direto na categoria da dívida e verifica se quitou.
+Escopo: `debts:write` + `transactions:write` (sempre cria ou paga um lançamento real — `403 forbidden` sem `transactions:write`). Registra um pagamento. Quando há parcela pendente, paga ESSA parcela — se o valor informado for diferente do previsto, a parcela é ajustada antes, o que já recalcula a próxima automaticamente (pagar mais encurta o prazo; pagar menos não quita a parcela, então pague o valor cheio para marcá-la como paga). Sem parcela pendente, lança direto na categoria da dívida e verifica se quitou.
 
 ```bash
 curl -s -X POST https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-8000-000000000000/pagamentos \
