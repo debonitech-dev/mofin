@@ -120,6 +120,17 @@ describe('dal/reports — getWalletBalanceSummary', () => {
     expect(accountBBalance.balanceCents).toBe(50_000);
     expect(summary.totalCents).toBe(accountBalance.balanceCents + accountBBalance.balanceCents);
   });
+
+  it('exclui voucher/voucher_fuel do saldo total, mas lista o saldo da própria conta', async () => {
+    const before = await getWalletBalanceSummary(ctx);
+    const voucher = await createAccount(ctx, { name: 'Vale-alimentação', type: 'voucher', initialBalanceCents: 10_000 });
+
+    const after = await getWalletBalanceSummary(ctx);
+    const voucherAccount = after.accounts.find((a) => a.id === voucher.id);
+    expect(voucherAccount?.balanceCents).toBe(10_000);
+    // Saldo total não muda com a entrada do voucher.
+    expect(after.totalCents).toBe(before.totalCents);
+  });
 });
 
 describe('dal/reports — getCategoryBreakdown (AC7 donut)', () => {

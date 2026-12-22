@@ -27,9 +27,18 @@ export interface WalletBalanceSummary {
 }
 
 /** Saldo total da carteira (soma de todas as contas ativas) e por conta. */
+/**
+ * Voucher/vale-combustível é saldo carimbado (só gasta em alimentação/combustível),
+ * não dinheiro disponível — por isso fica de fora do "saldo total" (mas aparece
+ * normalmente no card da própria conta).
+ */
+const EARMARKED_ACCOUNT_TYPES = new Set(['voucher', 'voucher_fuel']);
+
 export async function getWalletBalanceSummary(ctx: WalletContext): Promise<WalletBalanceSummary> {
   const accounts = await listAccounts(ctx);
-  const totalCents = accounts.reduce((sum, a) => sum + a.balanceCents, 0);
+  const totalCents = accounts
+    .filter((a) => !EARMARKED_ACCOUNT_TYPES.has(a.type))
+    .reduce((sum, a) => sum + a.balanceCents, 0);
   return {
     totalCents,
     accounts: accounts.map((a) => ({ id: a.id, name: a.name, balanceCents: a.balanceCents })),
