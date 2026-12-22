@@ -232,6 +232,7 @@ export const createBillSchema = z
     category_id: z.uuid().optional(),
     account_id: z.uuid().optional(),
     recurrence: billRecurrenceSchema.optional(),
+    auto_pay: z.boolean().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -240,6 +241,9 @@ export const createBillSchema = z
     }
     if (v.category !== undefined && v.category_id !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['category'], message: 'Informe category OU category_id, não ambos.' });
+    }
+    if (v.auto_pay && v.account_id === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['auto_pay'], message: 'auto_pay exige account_id.' });
     }
   });
 

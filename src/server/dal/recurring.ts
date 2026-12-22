@@ -4,6 +4,7 @@ import { addToIsoDate } from '@/server/api/schemas';
 import { getDb } from '@/server/db/client';
 import { categories, financialAccounts, recurringRules, wallets } from '@/server/db/schema';
 import { isUniqueViolation } from './apiV1';
+import { autoPayDueBills } from './bills';
 import type { Database, WalletContext } from './context';
 import { createTransaction } from './transactions';
 
@@ -292,11 +293,38 @@ function advanceOccurrence(
   return `${nextMonthStart.slice(0, 7)}-${String(day).padStart(2, '0')}`;
 }
 
+/**
+ * Data em que a regra ocorre dentro do mês `YYYY-MM` informado (ou `null` se
+ * nenhuma ocorrência cai nesse mês — ex.: mês já passou do `endDate`, ou é
+ * anterior a `startDate`/`nextOccurrence`). Simula a partir de
+ * `rule.nextOccurrence` (nunca recalcula o passado — mesma regra de
+ * `advanceOccurrence`), então é só para exibição (ex.: seção "Recorrentes"
+ * em `/lancamentos` ao navegar entre meses — ver `recurring-rules-section.tsx`),
+ * nunca para decidir o que materializar.
+ */
+export function occurrenceInMonth(rule: RecurringRule, month: string): string | null {
+  const monthStart = `${month}-01`;
+  const monthEnd = `${month}-31`;
+  let occurrence = rule.nextOccurrence;
+  // Regra semanal pode ter várias ocorrências por mês — a primeira já basta
+  // para exibição. Limite de iterações evita loop infinito em dados
+  // corrompidos (ex.: interval = 0, que a validação já impede na criação).
+  for (let i = 0; i < 400; i++) {
+    if (rule.endDate && occurrence > rule.endDate) return null;
+    if (occurrence > monthEnd) return null;
+    if (occurrence >= monthStart) return occurrence;
+    occurrence = advanceOccurrence(occurrence, rule.frequency, rule.interval, rule.dayOfMonth);
+  }
+  return null;
+}
+
 export interface MaterializeResult {
   /** Lançamentos efetivamente inseridos (exclui ocorrências já materializadas noutra chamada). */
   created: number;
   /** Regras com ao menos uma ocorrência vencida nesta chamada. */
   rulesProcessed: number;
+  /** Contas com `auto_pay` pagas sozinhas nesta chamada (ver `dal/bills.ts` `autoPayDueBills`). */
+  autoPaid: number;
 }
 
 /**
@@ -368,7 +396,9 @@ export async function materializeDueRecurring(
       .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, rule.id)));
   }
 
-  return { created, rulesProcessed: rules.length };
+  const { paid: autoPaid } = await autoPayDueBills(ctx, today);
+
+  return { created, rulesProcessed: rules.length, autoPaid };
 }
 
 /**
@@ -385,6 +415,7 @@ export async function materializeDueRecurringForAllWallets(
 
   let created = 0;
   let rulesProcessed = 0;
+  let autoPaid = 0;
   for (const wallet of walletRows) {
     // `userId` é sempre sobrescrito por regra dentro de `materializeDueRecurring`
     // (autor = `created_by_user_id` da regra) — este valor nunca chega a ser
@@ -393,8 +424,9 @@ export async function materializeDueRecurringForAllWallets(
     const result = await materializeDueRecurring(ctx, { today });
     created += result.created;
     rulesProcessed += result.rulesProcessed;
+    autoPaid += result.autoPaid;
   }
-  return { created, rulesProcessed };
+  return { created, rulesProcessed, autoPaid };
 }
 
 /**

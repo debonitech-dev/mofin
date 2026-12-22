@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useActionState, useEffect } from 'react';
+import { useActionState, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,8 @@ export function BillForm({
 }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(createBillAction, initialState);
+  const [accountId, setAccountId] = useState('');
+  const [autoPay, setAutoPay] = useState(false);
 
   useEffect(() => {
     if (state.status === 'ok') {
@@ -74,11 +76,13 @@ export function BillForm({
       </div>
 
       <div className="space-y-1">
-        <Label htmlFor="accountId">Conta (opcional)</Label>
+        <Label htmlFor="accountId">Conta {autoPay ? '' : '(opcional)'}</Label>
         <select
           id="accountId"
           name="accountId"
-          defaultValue=""
+          value={accountId}
+          onChange={(e) => setAccountId(e.target.value)}
+          required={autoPay}
           className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">A definir ao pagar</option>
@@ -89,6 +93,21 @@ export function BillForm({
           ))}
         </select>
       </div>
+
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          name="autoPay"
+          checked={autoPay}
+          onChange={(e) => setAutoPay(e.target.checked)}
+          disabled={!accountId}
+          className="size-4"
+        />
+        Pix automático (baixa automática no vencimento)
+      </label>
+      {!accountId ? (
+        <p className="text-xs text-muted-foreground">Escolha uma conta para habilitar a baixa automática.</p>
+      ) : null}
 
       {state.status === 'error' ? (
         <p role="alert" className="text-sm text-destructive">

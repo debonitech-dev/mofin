@@ -84,6 +84,7 @@ export const POST = apiRoute('v1.bills.create', 'bills:write', async (request, a
     dueDate: body.due_date,
     categoryId: category?.id ?? null,
     accountId: body.account_id ?? null,
+    autoPay: body.auto_pay ?? false,
   };
 
   let created;

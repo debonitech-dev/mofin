@@ -62,6 +62,22 @@ const THEME_INIT_SCRIPT = `
 })();
 `;
 
+/**
+ * Aplica, antes da primeira pintura, se os valores monetários devem nascer
+ * ocultos (botão "olho" — ver `hide-values-toggle.tsx`), para evitar um
+ * flash do saldo visível antes do JS hidratar. Mesmo padrão do tema: só
+ * `localStorage["hideValues"]`, sem dependência externa.
+ */
+const HIDE_VALUES_INIT_SCRIPT = `
+(function () {
+  try {
+    if (localStorage.getItem("hideValues") === "true") {
+      document.documentElement.classList.add("hide-values");
+    }
+  } catch (_) {}
+})();
+`;
+
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   // O nonce do CSP é gerado por requisição em `proxy.ts` e propagado via o
   // header `x-nonce` (ver nota lá). Sem ele aqui, este script inline nunca
@@ -78,6 +94,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: HIDE_VALUES_INIT_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground" suppressHydrationWarning>
         <SerwistProvider swUrl="/serwist/sw.js" disable={process.env.NODE_ENV !== "production"}>

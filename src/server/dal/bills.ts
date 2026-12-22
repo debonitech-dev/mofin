@@ -41,6 +41,7 @@ export interface BillView {
   paidAt: Date | null;
   createdAt: Date;
   recurrenceId: string | null;
+  autoPay: boolean;
 }
 
 const billColumns = {
@@ -56,6 +57,7 @@ const billColumns = {
   paidAt: bills.paidAt,
   createdAt: bills.createdAt,
   recurrenceId: bills.recurrenceId,
+  autoPay: bills.autoPay,
 };
 
 type BillRow = {
@@ -71,6 +73,7 @@ type BillRow = {
   paidAt: Date | null;
   createdAt: Date;
   recurrenceId: string | null;
+  autoPay: boolean;
 };
 
 function toBillView(r: BillRow, today: string): BillView {
@@ -87,6 +90,7 @@ function toBillView(r: BillRow, today: string): BillView {
     paidAt: r.paidAt,
     createdAt: r.createdAt,
     recurrenceId: r.recurrenceId,
+    autoPay: r.autoPay,
   };
 }
 
@@ -225,6 +229,8 @@ export interface NewBillInput {
   categoryId?: string | null;
   accountId?: string | null;
   recurrenceId?: string | null;
+  /** Débito automático — exige `accountId` (ver nota no schema). */
+  autoPay?: boolean;
 }
 
 /** Cria uma conta a pagar (`status = 'pending'`). */
@@ -234,6 +240,9 @@ export async function createBill(ctx: WalletContext, input: NewBillInput): Promi
   }
   if (input.categoryId) await assertCategoryBelongsToWallet(ctx, input.categoryId);
   if (input.accountId) await assertAccountBelongsToWallet(ctx, input.accountId);
+  if (input.autoPay && !input.accountId) {
+    throw new Error('Pix automático exige uma conta definida para a baixa.');
+  }
 
   const [row] = await ctx.db
     .insert(bills)
@@ -246,6 +255,7 @@ export async function createBill(ctx: WalletContext, input: NewBillInput): Promi
       categoryId: input.categoryId ?? null,
       accountId: input.accountId ?? null,
       recurrenceId: input.recurrenceId ?? null,
+      autoPay: input.autoPay ?? false,
     })
     .returning();
   if (!row) throw new Error('Falha ao criar a conta a pagar.');
@@ -320,6 +330,7 @@ export interface BillPatch {
   dueDate?: string;
   categoryId?: string | null;
   accountId?: string | null;
+  autoPay?: boolean;
 }
 
 /** Edita os campos de uma conta a pagar ainda pendente. Lança se não existir/já estiver paga/cancelada. */
@@ -340,12 +351,19 @@ export async function updateBill(ctx: WalletContext, id: string, patch: BillPatc
     if (!current) throw new Error('Conta a pagar não encontrada.');
     if (current.status !== 'pending') throw new Error('Só é possível editar uma conta pendente.');
 
+    const resolvedAutoPay = patch.autoPay ?? current.autoPay;
+    const resolvedAccountId = patch.accountId !== undefined ? patch.accountId : current.accountId;
+    if (resolvedAutoPay && !resolvedAccountId) {
+      throw new Error('Pix automático exige uma conta definida para a baixa.');
+    }
+
     const values: Partial<typeof bills.$inferInsert> = {};
     if (patch.description !== undefined) values.description = patch.description;
     if (patch.amountCents !== undefined) values.amountCents = patch.amountCents;
     if (patch.dueDate !== undefined) values.dueDate = patch.dueDate;
     if (patch.categoryId !== undefined) values.categoryId = patch.categoryId;
     if (patch.accountId !== undefined) values.accountId = patch.accountId;
+    if (patch.autoPay !== undefined) values.autoPay = patch.autoPay;
 
     const [row] = await tx
       .update(bills)
@@ -544,4 +562,37 @@ export async function cancelBillSeries(ctx: WalletContext, recurrenceId: string)
     .where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, recurrenceId), eq(bills.status, 'pending')))
     .returning({ id: bills.id });
   return rows.length;
+}
+
+// ---------------------------------------------------------------------------
+// Baixa automática (pix automático — ver nota em `schema/bills.ts`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Paga sozinha toda conta pendente com `auto_pay = true` cujo vencimento já
+ * chegou (`due_date <= today`), via `markBillStatus` (mesmo caminho da baixa
+ * manual, então gera o lançamento normal e, se for parcela de dívida, a
+ * próxima parcela também). Chamada pelo cron diário e pelo fallback do
+ * layout, junto com `materializeDueRecurring` — idempotente pelo mesmo
+ * UNIQUE de `external_id` que a baixa manual já usa.
+ */
+export async function autoPayDueBills(ctx: WalletContext, today: string): Promise<{ paid: number }> {
+  const due = await ctx.db
+    .select({ id: bills.id })
+    .from(bills)
+    .where(
+      and(
+        eq(bills.walletId, ctx.walletId),
+        eq(bills.status, 'pending'),
+        eq(bills.autoPay, true),
+        lte(bills.dueDate, today),
+      ),
+    );
+
+  let paid = 0;
+  for (const row of due) {
+    const result = await markBillStatus(ctx, row.id, { status: 'paid', paidDate: today }, today);
+    if (result.outcome === 'updated') paid++;
+  }
+  return { paid };
 }

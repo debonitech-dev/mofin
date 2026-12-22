@@ -80,7 +80,7 @@ export default async function DashboardPage({
             <CardTitle>Saldo total</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="font-mono text-xl font-semibold">{formatBRL(balance.totalCents)}</p>
+            <p className="money-value font-mono text-xl font-semibold">{formatBRL(balance.totalCents)}</p>
           </CardContent>
         </Card>
         {balance.accounts.map((account, i) => (
@@ -95,7 +95,7 @@ export default async function DashboardPage({
               <CardTitle className="truncate">{account.name}</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="truncate font-mono text-base font-semibold">
+              <p className="money-value truncate font-mono text-base font-semibold">
                 {formatBRL(account.balanceCents)}
               </p>
             </CardContent>

@@ -28,9 +28,19 @@ export async function GET(request: Request): Promise<Response> {
 
   const today = todayIso();
   const result = await runCronMaterialization(today);
-  logger.info({ event: 'cron_recurring', route: 'cron.recorrentes', count: result.created });
+  logger.info({
+    event: 'cron_recurring',
+    route: 'cron.recorrentes',
+    count: result.created,
+    autoPaid: result.autoPaid,
+  });
 
-  return NextResponse.json({ ok: true, created: result.created, rulesProcessed: result.rulesProcessed });
+  return NextResponse.json({
+    ok: true,
+    created: result.created,
+    rulesProcessed: result.rulesProcessed,
+    autoPaid: result.autoPaid,
+  });
 }
 
 /** `Authorization: Bearer <CRON_SECRET>`, comparado em tempo constante. */

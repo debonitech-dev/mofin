@@ -61,7 +61,7 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
               </p>
             </div>
             <p
-              className={`font-mono text-xl font-semibold ${
+              className={`money-value font-mono text-xl font-semibold ${
                 account.balanceCents < 0 ? 'text-destructive' : 'text-foreground'
               }`}
             >

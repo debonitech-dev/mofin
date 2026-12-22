@@ -271,4 +271,15 @@
   .shadow-elevated {
     box-shadow: var(--shadow-elevated);
   }
+
+  /* Botão "olho" (ver hide-values-toggle.tsx): oculta valores monetários
+     com blur (padrão de app bancário), sem desmontar o DOM nem reformatar
+     o número — menor custo e nenhum flash de conteúdo trocado. */
+  .money-value {
+    transition: filter 150ms ease-out;
+  }
+  html.hide-values .money-value {
+    filter: blur(7px);
+    user-select: none;
+  }
 }

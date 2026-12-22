@@ -68,7 +68,7 @@ export default async function ContasPage() {
                     </p>
                   </div>
                   <p
-                    className={`shrink-0 font-mono text-sm font-semibold ${
+                    className={`money-value shrink-0 font-mono text-sm font-semibold ${
                       account.balanceCents < 0 ? 'text-destructive' : 'text-foreground'
                     }`}
                   >

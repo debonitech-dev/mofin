@@ -85,7 +85,7 @@ export default async function LancamentosPage({
         >
           <Button size="sm" render={<Link href="/lancamentos/novo">Novo lançamento</Link>} />
         </PagePlaceholder>
-        <RecurringRulesSection />
+        <RecurringRulesSection month={month} />
       </div>
     );
   }
@@ -222,7 +222,7 @@ export default async function LancamentosPage({
         </div>
       ) : null}
 
-      <RecurringRulesSection />
+      <RecurringRulesSection month={month} />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { HideValuesToggle } from "@/components/hide-values-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { TopTabs } from "@/components/nav";
 import logo from "../../public/brand/mofin-logo.png";
@@ -26,6 +27,7 @@ export function AppHeader({ walletName }: { walletName: string }) {
           <Suspense fallback={<div className="hidden h-8 w-64 md:block" />}>
             <TopTabs />
           </Suspense>
+          <HideValuesToggle />
           <ThemeToggle />
         </div>
       </div>

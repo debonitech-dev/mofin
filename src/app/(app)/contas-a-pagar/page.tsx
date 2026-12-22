@@ -7,7 +7,7 @@ import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { formatBRL } from '@/lib/money';
-import { monthEndIso, todayIso } from '@/server/api/schemas';
+import { diffDays, monthEndIso, todayIso } from '@/server/api/schemas';
 import { listAccounts } from '@/server/dal/accounts';
 import { listBills, type BillView } from '@/server/dal/bills';
 import { listCategoriesFlat } from '@/server/dal/categories';
@@ -25,9 +25,23 @@ interface Row {
   categoryName: string | null;
   isOverdue: boolean;
   projected: boolean;
+  /** Dias até o vencimento (0 = hoje, negativo = vencida). Usado só para o destaque visual. */
+  daysUntilDue: number;
+  autoPay: boolean;
 }
 
-function billToRow(bill: BillView): Row {
+/** Urgência visual de uma conta a vencer (regra: hoje, amanhã, em até 2 dias). Vencidas têm seu próprio destaque. */
+type Urgency = 'today' | 'tomorrow' | 'soon' | null;
+
+function urgencyOf(row: Pick<Row, 'isOverdue' | 'daysUntilDue'>): Urgency {
+  if (row.isOverdue) return null;
+  if (row.daysUntilDue === 0) return 'today';
+  if (row.daysUntilDue === 1) return 'tomorrow';
+  if (row.daysUntilDue === 2) return 'soon';
+  return null;
+}
+
+function billToRow(bill: BillView, today: string): Row {
   return {
     key: bill.id,
     billId: bill.id,
@@ -37,6 +51,8 @@ function billToRow(bill: BillView): Row {
     categoryName: bill.category?.name ?? null,
     isOverdue: bill.isOverdue,
     projected: false,
+    daysUntilDue: diffDays(today, bill.dueDate),
+    autoPay: bill.autoPay,
   };
 }
 
@@ -97,12 +113,16 @@ export default async function ContasAPagarPage({
       categoryName: p.categoryName,
       isOverdue: false,
       projected: true,
+      daysUntilDue: diffDays(today, p.dueDate),
+      autoPay: false,
     }));
   const sorted = [
-    ...monthBills.filter((b) => !overdueIds.has(b.id)).map(billToRow),
+    ...monthBills.filter((b) => !overdueIds.has(b.id)).map((b) => billToRow(b, today)),
     ...projectedRows,
   ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const sortedOverdue = [...overdue].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map(billToRow);
+  const sortedOverdue = [...overdue]
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .map((b) => billToRow(b, today));
   const totalCents = sorted.reduce((sum, b) => sum + b.amountCents, 0) + sortedOverdue.reduce((sum, b) => sum + b.amountCents, 0);
 
   return (
@@ -152,50 +172,80 @@ export default async function ContasAPagarPage({
   );
 }
 
+const URGENCY_CARD_CLASS: Record<Exclude<Urgency, null>, string> = {
+  today: 'border-destructive/50 bg-destructive/10',
+  tomorrow: 'border-orange-500/50 bg-orange-500/10',
+  soon: 'border-amber-500/50 bg-amber-500/10',
+};
+
+const URGENCY_BADGE: Record<Exclude<Urgency, null>, { label: string; className: string }> = {
+  today: { label: 'Vence hoje', className: 'bg-destructive text-destructive-foreground' },
+  tomorrow: { label: 'Vence amanhã', className: 'bg-orange-500 text-white' },
+  soon: { label: 'Vence em 2 dias', className: 'bg-amber-500 text-black' },
+};
+
 function BillList({ bills }: { bills: Row[] }) {
   return (
     <ul className="space-y-3">
-      {bills.map((bill) => (
-        <li key={bill.key}>
-          <Card
-            className={
-              bill.isOverdue
-                ? 'border-destructive/50 bg-destructive/5'
-                : bill.projected
-                  ? 'border-dashed opacity-80'
-                  : undefined
-            }
-          >
-            <CardContent className="flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="font-medium break-words">{bill.description}</p>
-                  {bill.isOverdue ? (
-                    <Badge variant="destructive" className="shrink-0">
-                      Vencida
-                    </Badge>
-                  ) : null}
-                  {bill.projected ? (
-                    <Badge variant="secondary" className="shrink-0">
-                      Projetada
-                    </Badge>
-                  ) : null}
+      {bills.map((bill) => {
+        const urgency = urgencyOf(bill);
+        return (
+          <li key={bill.key}>
+            <Card
+              className={
+                bill.isOverdue
+                  ? 'border-destructive/50 bg-destructive/5'
+                  : urgency
+                    ? URGENCY_CARD_CLASS[urgency]
+                    : bill.projected
+                      ? 'border-dashed opacity-80'
+                      : undefined
+              }
+            >
+              <CardContent className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium break-words">{bill.description}</p>
+                    {bill.isOverdue ? (
+                      <Badge variant="destructive" className="shrink-0">
+                        Vencida
+                      </Badge>
+                    ) : urgency ? (
+                      <Badge className={`shrink-0 ${URGENCY_BADGE[urgency].className}`}>
+                        {URGENCY_BADGE[urgency].label}
+                      </Badge>
+                    ) : null}
+                    {bill.projected ? (
+                      <Badge variant="secondary" className="shrink-0">
+                        Projetada
+                      </Badge>
+                    ) : null}
+                    {bill.autoPay ? (
+                      <Badge variant="outline" className="shrink-0">
+                        Pix automático
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Vence em {formatIsoDate(bill.dueDate)}
+                    {bill.categoryName ? ` · ${bill.categoryName}` : ''}
+                  </p>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  Vence em {formatIsoDate(bill.dueDate)}
-                  {bill.categoryName ? ` · ${bill.categoryName}` : ''}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-3">
-                <p className={`font-mono text-sm font-semibold ${bill.isOverdue ? 'text-destructive' : 'text-foreground'}`}>
-                  {formatBRL(bill.amountCents)}
-                </p>
-                {bill.billId ? <BillActions billId={bill.billId} /> : null}
-              </div>
-            </CardContent>
-          </Card>
-        </li>
-      ))}
+                <div className="flex shrink-0 items-center gap-3">
+                  <p
+                    className={`money-value font-mono text-sm font-semibold ${
+                      bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
+                    }`}
+                  >
+                    {formatBRL(bill.amountCents)}
+                  </p>
+                  {bill.billId ? <BillActions billId={bill.billId} /> : null}
+                </div>
+              </CardContent>
+            </Card>
+          </li>
+        );
+      })}
     </ul>
   );
 }

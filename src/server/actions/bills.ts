@@ -29,6 +29,7 @@ const createSchema = z.object({
   dueDate: z.string().trim().min(1, 'Informe o vencimento.'),
   categoryId: z.string().trim().optional(),
   accountId: z.string().trim().optional(),
+  autoPay: z.boolean().optional(),
 });
 
 export type BillFormState = { status: 'idle' } | { status: 'error'; message: string } | { status: 'ok' };
@@ -41,6 +42,7 @@ export async function createBillAction(_prev: BillFormState, formData: FormData)
     dueDate: formData.get('dueDate'),
     categoryId: formData.get('categoryId') || undefined,
     accountId: formData.get('accountId') || undefined,
+    autoPay: formData.get('autoPay') === 'on',
   });
   if (!parsed.success) return { status: 'error', message: parsed.error.issues[0]?.message ?? 'Dados inválidos.' };
 
@@ -55,6 +57,7 @@ export async function createBillAction(_prev: BillFormState, formData: FormData)
       dueDate: parsed.data.dueDate,
       categoryId: parsed.data.categoryId ?? null,
       accountId: parsed.data.accountId ?? null,
+      autoPay: parsed.data.autoPay ?? false,
     });
   } catch (error) {
     return { status: 'error', message: error instanceof Error ? error.message : 'Não foi possível criar a conta.' };

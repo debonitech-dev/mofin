@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   date,
   foreignKey,
@@ -76,6 +77,14 @@ export const bills = pgTable(
     recurrenceId: uuid('recurrence_id'),
     /** Opcional: parcela mensal de uma dívida (ver `debts`) — próxima parcela gerada ao pagar tem valor recalculado, não copiado. */
     debtId: uuid('debt_id'),
+    /**
+     * Débito automático (pix automático): ao chegar o vencimento, a conta é
+     * paga sozinha (cron/fallback — ver `dal/bills.ts` `autoPayDueBills`),
+     * sem exigir ação manual. Exige `accountId` preenchido — sem conta, a
+     * baixa automática não roda para a conta (fica pendente até alguém
+     * marcar como paga manualmente, igual hoje).
+     */
+    autoPay: boolean('auto_pay').notNull().default(false),
     paidAt: timestamp('paid_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),

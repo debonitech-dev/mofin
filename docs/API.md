@@ -365,6 +365,7 @@ Não exige `Idempotency-Key`. Para evitar duplicidade, o assistente deve consult
 | `category` ou `category_id` | não | Só categorias de despesa |
 | `account_id` | não | UUID de conta |
 | `recurrence` | não | Ver abaixo |
+| `auto_pay` | não | Débito automático ("pix automático"): exige `account_id` informado. Ver abaixo. |
 
 ```bash
 curl -s -X POST https://<app>.vercel.app/api/v1/bills \
@@ -377,13 +378,15 @@ Resposta `201`:
 
 ```json
 {
-  "bill": { "id": "7c1e…", "description": "Energia", "amount_cents": 18900, "amount": "189.00", "due_date": "2026-12-22", "status": "pending", "is_overdue": false, "days_until_due": 2, "category": { "id": "…", "name": "Contas da casa" }, "account_id": null, "paid_transaction_id": null, "paid_at": null, "recurrence_id": null },
+  "bill": { "id": "7c1e…", "description": "Energia", "amount_cents": 18900, "amount": "189.00", "due_date": "2026-12-22", "status": "pending", "is_overdue": false, "days_until_due": 2, "category": { "id": "…", "name": "Contas da casa" }, "account_id": null, "paid_transaction_id": null, "paid_at": null, "recurrence_id": null, "auto_pay": false },
   "category_status": "matched",
   "category_suggestions": []
 }
 ```
 
 Categoria não encontrada por nome não bloqueia a criação. A conta fica sem categoria, com `category_status: "needs_review"` e sugestões.
+
+**Débito automático (`auto_pay`, opcional):** com `auto_pay: true` e `account_id` informado, a conta é paga sozinha (cria o lançamento normal) assim que o vencimento chega — no cron diário ou na próxima vez que alguém abrir o app (fallback, no máximo 1x/hora por carteira), sem exigir ação manual. Sem `account_id` ⇒ `400 invalid_request`. `PATCH` para alterar o campo depois de criada não está exposto na API (só na tela de "Contas a pagar").
 
 **Recorrência (`recurrence`, opcional):**
 

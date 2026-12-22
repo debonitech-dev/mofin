@@ -6,7 +6,7 @@ import { formatBRL } from "@/lib/money";
 import { requireWalletContext } from "@/server/dal/context";
 import { listAccounts } from "@/server/dal/accounts";
 import { listCategoriesFlat } from "@/server/dal/categories";
-import { listRecurringRules, type RecurringRuleView } from "@/server/dal/recurring";
+import { listRecurringRules, occurrenceInMonth, type RecurringRuleView } from "@/server/dal/recurring";
 
 const FREQUENCY_LABELS: Record<RecurringRuleView["frequency"], string> = {
   weekly: "Semanal",
@@ -19,7 +19,7 @@ const FREQUENCY_LABELS: Record<RecurringRuleView["frequency"], string> = {
  * criar já é feito direto no formulário de lançamento com o toggle "Repetir";
  * esta seção é só para ver/editar/pausar o que já existe).
  */
-export async function RecurringRulesSection() {
+export async function RecurringRulesSection({ month }: { month: string }) {
   const ctx = await requireWalletContext();
   const [rules, accounts, expenseCategories, incomeCategories] = await Promise.all([
     listRecurringRules(ctx, { includeInactive: true }),
@@ -52,7 +52,13 @@ export async function RecurringRulesSection() {
         <>
           <ul className="space-y-2">
             {activeRules.map((rule) => (
-              <RecurringRuleRow key={rule.id} rule={rule} accounts={accountOptions} categories={categoryOptions} />
+              <RecurringRuleRow
+                key={rule.id}
+                rule={rule}
+                accounts={accountOptions}
+                categories={categoryOptions}
+                occurrenceDate={occurrenceInMonth(rule, month)}
+              />
             ))}
           </ul>
           {inactiveRules.length > 0 ? (
@@ -62,7 +68,13 @@ export async function RecurringRulesSection() {
               </summary>
               <ul className="mt-2 space-y-2">
                 {inactiveRules.map((rule) => (
-                  <RecurringRuleRow key={rule.id} rule={rule} accounts={accountOptions} categories={categoryOptions} />
+                  <RecurringRuleRow
+                    key={rule.id}
+                    rule={rule}
+                    accounts={accountOptions}
+                    categories={categoryOptions}
+                    occurrenceDate={occurrenceInMonth(rule, month)}
+                  />
                 ))}
               </ul>
             </details>
@@ -77,10 +89,12 @@ function RecurringRuleRow({
   rule,
   accounts,
   categories,
+  occurrenceDate,
 }: {
   rule: RecurringRuleView;
   accounts: { id: string; name: string }[];
   categories: { id: string; name: string; kind: "expense" | "income" }[];
+  occurrenceDate: string | null;
 }) {
   const signClass = rule.type === "expense" ? "text-destructive" : "text-income";
   return (
@@ -94,7 +108,7 @@ function RecurringRuleRow({
             {rule.interval > 1 ? ` (a cada ${rule.interval})` : ""}
           </p>
           <p className="text-xs text-muted-foreground">
-            Próxima: {formatIsoDate(rule.nextOccurrence)}
+            {occurrenceDate ? `Neste mês: ${formatIsoDate(occurrenceDate)}` : "Sem ocorrência neste mês"}
             {rule.endDate ? ` · até ${formatIsoDate(rule.endDate)}` : ""}
           </p>
         </div>
