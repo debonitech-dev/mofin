@@ -1,11 +1,14 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { ArrowLeft, BookOpen } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { marked } from "marked";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { connection } from "next/server";
 
 export const metadata: Metadata = { title: "Documentação da API" };
+
+// Precisa ser dinâmica para o nonce do CSP (gerado por requisição em
+// proxy.ts) bater com o HTML servido — ver nota em `(public)/login/page.tsx`.
 export const instant = false;
 
 const proseClass =
@@ -23,29 +26,32 @@ const proseClass =
   "[&_td]:border-b [&_td]:border-border [&_td]:px-2 [&_td]:py-1.5 [&_td]:align-top [&_td]:text-muted-foreground " +
   "[&_hr]:my-6 [&_hr]:border-border";
 
+/**
+ * Documentação pública da API v1 (link divulgável sem login — quem já tem
+ * uma chave, como o assistente de WhatsApp, não precisa entrar no app para
+ * consultar). Risco: baixo (o próprio `docs/API.md` já não traz segredos,
+ * só o formato dos endpoints; a chave em si continua exigida em cada
+ * chamada).
+ */
 export default async function ApiDocsPage() {
+  await connection();
   const raw = await readFile(path.join(process.cwd(), "docs", "API.md"), "utf-8");
   const html = await marked.parse(raw);
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-2xl space-y-6 px-4 py-12">
       <header className="flex items-start gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
           <BookOpen className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 space-y-1">
-          <h1 className="text-lg font-semibold">Documentação da API</h1>
+          <h1 className="text-lg font-semibold">Documentação da API — Mofin</h1>
           <p className="text-sm text-muted-foreground">
             Referência completa para quem tem uma chave de API (ex.: o assistente de WhatsApp): autenticação,
             escopos, erros e todos os endpoints.
           </p>
         </div>
       </header>
-
-      <Link href="/configuracoes/api" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Voltar para Chaves de API
-      </Link>
 
       <article className={proseClass} dangerouslySetInnerHTML={{ __html: html }} />
     </div>

@@ -26,11 +26,13 @@ export default function ConfiguracoesApiPage() {
         </div>
       </header>
       <Link
-        href="/configuracoes/api/docs"
+        href="/api"
+        target="_blank"
+        rel="noopener noreferrer"
         className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 text-sm font-medium text-primary hover:bg-accent/50"
       >
         <BookOpen className="size-4" aria-hidden="true" />
-        Ver documentação da API
+        Ver documentação da API (link público, sem login)
       </Link>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando chaves…</p>}>
         <ApiKeysSection />
