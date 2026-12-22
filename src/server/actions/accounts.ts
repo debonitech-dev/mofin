@@ -25,6 +25,8 @@ const accountTypeSchema = z.enum([
   'cash',
   'credit_card',
   'investment',
+  'voucher',
+  'voucher_fuel',
   'other',
 ]);
 

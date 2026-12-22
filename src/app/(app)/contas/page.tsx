@@ -15,6 +15,8 @@ const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   cash: 'Dinheiro',
   credit_card: 'Cartão de crédito',
   investment: 'Investimento',
+  voucher: 'Vale-alimentação/refeição',
+  voucher_fuel: 'Vale-combustível',
   other: 'Outra',
 };
 

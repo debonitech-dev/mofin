@@ -292,7 +292,16 @@ export const patchLancamentoSchema = z
 // GET/POST /api/v1/contas, PATCH/DELETE /api/v1/contas/{id}
 // ---------------------------------------------------------------------------
 
-export const ACCOUNT_TYPES = ['checking', 'savings', 'cash', 'credit_card', 'investment', 'other'] as const;
+export const ACCOUNT_TYPES = [
+  'checking',
+  'savings',
+  'cash',
+  'credit_card',
+  'investment',
+  'voucher',
+  'voucher_fuel',
+  'other',
+] as const;
 
 export const createAccountSchema = z
   .object({

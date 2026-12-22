@@ -10,6 +10,8 @@ export const financialAccountType = pgEnum('financial_account_type', [
   'cash',
   'credit_card',
   'investment',
+  'voucher',
+  'voucher_fuel',
   'other',
 ]);
 

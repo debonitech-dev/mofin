@@ -19,6 +19,8 @@ const ACCOUNT_TYPES = [
   { value: 'cash', label: 'Dinheiro' },
   { value: 'credit_card', label: 'Cartão de crédito' },
   { value: 'investment', label: 'Investimento' },
+  { value: 'voucher', label: 'Vale-alimentação/refeição' },
+  { value: 'voucher_fuel', label: 'Vale-combustível' },
   { value: 'other', label: 'Outra' },
 ] as const;
 

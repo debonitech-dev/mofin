@@ -85,6 +85,13 @@
       "when": 1797909457243,
       "tag": "0011_old_reaper",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797911056121,
+      "tag": "0012_clean_supernaut",
+      "breakpoints": true
     }
   ]
 }

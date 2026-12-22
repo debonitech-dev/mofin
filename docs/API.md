@@ -484,7 +484,7 @@ Escopo: `accounts:write`. Cria uma conta ou cartão.
 { "name": "Nubank", "type": "credit_card", "credit_limit": "2000.00", "closing_day": 5, "due_day": 15 }
 ```
 
-`type` ∈ `checking`, `savings`, `cash`, `credit_card`, `investment`, `other`. `initial_balance`/`initial_balance_cents` (um dos dois, aceita negativo) e `credit_limit`/`credit_limit_cents` seguem a convenção de `amount`/`amount_cents` de `/lancamentos`. Resposta `201`: `{ "account": { … } }`.
+`type` ∈ `checking`, `savings`, `cash`, `credit_card`, `investment`, `voucher` (vale-alimentação/refeição), `voucher_fuel` (vale-combustível), `other`. `initial_balance`/`initial_balance_cents` (um dos dois, aceita negativo) e `credit_limit`/`credit_limit_cents` seguem a convenção de `amount`/`amount_cents` de `/lancamentos`. Resposta `201`: `{ "account": { … } }`.
 
 ### GET /api/v1/contas/{id}
 
