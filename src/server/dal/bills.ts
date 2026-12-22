@@ -456,7 +456,10 @@ export async function markBillStatus(
             amountCents: installmentAmountFor(debt, nextDue, remaining),
             dueDate: nextDue,
             categoryId: bill.categoryId,
-            accountId: accountId ?? null,
+            // Conta ATUAL da dívida (não a conta usada para pagar a parcela
+            // anterior) — nunca uma cópia que fica desatualizada se a dívida
+            // for vinculada/trocada de conta depois.
+            accountId: debt.accountId,
             debtId: debt.id,
           });
         }

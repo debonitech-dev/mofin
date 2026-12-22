@@ -5,7 +5,7 @@ import type { BillView } from '@/server/dal/bills';
 import type { BudgetRow } from '@/server/dal/budgets';
 import type { Category } from '@/server/dal/categories';
 import type { PossibleDuplicate } from '@/server/dal/context';
-import type { DebtWithProgress } from '@/server/dal/debts';
+import type { DebtWithProgress, ProjectedInstallment } from '@/server/dal/debts';
 import type { GoalWithProgress } from '@/server/dal/goals';
 import type { RecurringRuleView } from '@/server/dal/recurring';
 import { diffDays, money } from './schemas';
@@ -65,6 +65,26 @@ export function serializeBill(b: BillView, today: string) {
     paid_transaction_id: b.paidTransactionId,
     paid_at: b.paidAt ? b.paidAt.toISOString() : null,
     recurrence_id: b.recurrenceId,
+  };
+}
+
+/** Parcela futura de dívida ainda não materializada em `bills` (ver `listProjectedInstallments`) — só em `/api/v1/pendencias`. */
+export function serializeProjectedInstallment(p: ProjectedInstallment, today: string) {
+  return {
+    id: null,
+    description: `Parcela: ${p.name}`,
+    ...money(p.amountCents),
+    due_date: p.dueDate,
+    status: 'pending' as const,
+    is_overdue: false,
+    days_until_due: diffDays(today, p.dueDate),
+    category: { id: p.categoryId, name: p.categoryName },
+    account_id: p.accountId,
+    paid_transaction_id: null,
+    paid_at: null,
+    recurrence_id: null,
+    projected: true,
+    debt_id: p.debtId,
   };
 }
 

@@ -3,7 +3,7 @@ import { addMonths, differenceInCalendarMonths, format, parseISO } from 'date-fn
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { todayInTz } from '@/lib/dates';
-import { billRecurrences, bills, categories, goals, transactions } from '@/server/db/schema';
+import { billRecurrences, bills, budgets, categories, debts, goals, importRows, recurringRules, transactions } from '@/server/db/schema';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import { cancelBillSeries, createRecurringBill, updateBill } from './bills';
 import type { WalletContext } from './context';
@@ -101,8 +101,41 @@ async function ensureMetasParentCategory(ctx: WalletContext): Promise<string> {
   return row!.id;
 }
 
+/** Categoria com `normalized` está arquivada e sem dívida/meta ativa usando-a? Então pode ser reaproveitada. */
+async function findReusableArchivedCategory(ctx: WalletContext, normalized: string): Promise<string | null> {
+  const [existing] = await ctx.db
+    .select({ id: categories.id, archivedAt: categories.archivedAt })
+    .from(categories)
+    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.kind, 'expense'), eq(categories.nameNormalized, normalized)))
+    .limit(1);
+  if (!existing?.archivedAt) return null;
+
+  const [usedByGoal] = await ctx.db
+    .select({ id: goals.id })
+    .from(goals)
+    .where(and(eq(goals.walletId, ctx.walletId), eq(goals.categoryId, existing.id), isNull(goals.archivedAt)))
+    .limit(1);
+  if (usedByGoal) return null;
+  const [usedByDebt] = await ctx.db
+    .select({ id: debts.id })
+    .from(debts)
+    .where(and(eq(debts.walletId, ctx.walletId), eq(debts.categoryId, existing.id), isNull(debts.archivedAt)))
+    .limit(1);
+  if (usedByDebt) return null;
+
+  return existing.id;
+}
+
 async function createGoalCategory(ctx: WalletContext, goalName: string): Promise<string> {
   const parentId = await ensureMetasParentCategory(ctx);
+
+  // Dívida/meta anterior com o mesmo nome foi excluída (force=true) ou
+  // arquivada: reaproveita a categoria em vez de nascer numerada "(2)", "(3)".
+  const reusable = await findReusableArchivedCategory(ctx, normalizeCategoryName(goalName));
+  if (reusable) {
+    await ctx.db.update(categories).set({ archivedAt: null, parentId }).where(eq(categories.id, reusable));
+    return reusable;
+  }
 
   let name = goalName;
   let normalized = normalizeCategoryName(name);
@@ -395,6 +428,35 @@ export async function updateGoal(ctx: WalletContext, goalId: string, patch: Goal
 /** Arquivamento soft — a categoria e o histórico de lançamentos continuam intactos (só param de contar como "ativa"). */
 export type HardDeleteResult = { ok: true } | { ok: false; linkedCount: number };
 
+/**
+ * Exclui de verdade a categoria dedicada se não tiver nenhuma outra
+ * referência (orçamento, regra recorrente, sugestão de importação) — nunca
+ * fica órfã sem uso. Com referência, arquiva (nunca falha a exclusão da
+ * dívida/meta por causa da categoria).
+ */
+async function deleteOrArchiveCategory(ctx: WalletContext, categoryId: string): Promise<void> {
+  const [usedByBudget] = await ctx.db.select({ id: budgets.id }).from(budgets).where(eq(budgets.categoryId, categoryId)).limit(1);
+  const [usedByRule] = await ctx.db
+    .select({ id: recurringRules.id })
+    .from(recurringRules)
+    .where(eq(recurringRules.categoryId, categoryId))
+    .limit(1);
+  const [usedByImport] = await ctx.db
+    .select({ id: importRows.id })
+    .from(importRows)
+    .where(eq(importRows.suggestedCategoryId, categoryId))
+    .limit(1);
+
+  if (!usedByBudget && !usedByRule && !usedByImport) {
+    await ctx.db.delete(categories).where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)));
+  } else {
+    await ctx.db
+      .update(categories)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId), isNull(categories.archivedAt)));
+  }
+}
+
 async function countTransactionsInCategory(ctx: WalletContext, categoryId: string): Promise<number> {
   const rows = await ctx.db
     .select({ id: transactions.id })
@@ -425,15 +487,14 @@ export async function hardDeleteGoal(ctx: WalletContext, goalId: string): Promis
     const linkedCount = await countTransactionsInCategory(txCtx, row.categoryId);
     if (linkedCount > 0) return { ok: false, linkedCount };
 
+    // A linha de `goals` precisa sumir ANTES de `bill_recurrences` — ela é
+    // quem referencia a série (`goals_bill_recurrence_fk`), não o contrário.
+    await tx.delete(goals).where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)));
     if (row.billRecurrenceId) {
       await tx.delete(bills).where(and(eq(bills.walletId, ctx.walletId), eq(bills.recurrenceId, row.billRecurrenceId)));
       await tx.delete(billRecurrences).where(and(eq(billRecurrences.walletId, ctx.walletId), eq(billRecurrences.id, row.billRecurrenceId)));
     }
-    await tx.delete(goals).where(and(eq(goals.walletId, ctx.walletId), eq(goals.id, goalId)));
-    await tx
-      .update(categories)
-      .set({ archivedAt: new Date() })
-      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, row.categoryId), isNull(categories.archivedAt)));
+    await deleteOrArchiveCategory(txCtx, row.categoryId);
     return { ok: true };
   });
 }

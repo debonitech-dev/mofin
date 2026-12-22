@@ -1169,3 +1169,77 @@ describe('DELETE ?force=true — exclusão definitiva', () => {
     expect((await refused.json()).error.code).toBe('has_linked_records');
   });
 });
+
+describe('Correções do módulo de dívidas (categoria, force delete de meta arquivada, projeção, account_id)', () => {
+  it('criar, excluir com force e recriar a mesma dívida 3x: categoria sempre com o mesmo nome, sem sufixo', async () => {
+    for (let i = 0; i < 3; i += 1) {
+      const created = await (
+        await dividasRoute.POST(
+          req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Financiamento carro', target: '32500.00', monthly_amount: '800.00', due_day: 30 } }),
+          noParams,
+        )
+      ).json();
+      expect(created.debt.category.name).toBe('Financiamento carro');
+      const del = await dividaRoute.DELETE(req(`/dividas/${created.debt.id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+        params: Promise.resolve({ id: created.debt.id }),
+      });
+      expect(await del.json()).toEqual({ deleted: true });
+    }
+  });
+
+  it('force delete em meta arquivada sem vínculos: 200; com vínculos: 409 (nunca 500)', async () => {
+    const created = await (
+      await metasRoute.POST(req('/metas', { method: 'POST', key: ownerKey, body: { name: 'Meta arquivada force', kind: 'other', target: '1000.00', target_date: addToIsoDate(todayIso(), { months: 3 }) } }), noParams)
+    ).json();
+    const id = created.goal.id as string;
+
+    await metaRoute.DELETE(req(`/metas/${id}`, { method: 'DELETE', key: ownerKey }), { params: Promise.resolve({ id }) });
+
+    const forced = await metaRoute.DELETE(req(`/metas/${id}?force=true`, { method: 'DELETE', key: ownerKey }), {
+      params: Promise.resolve({ id }),
+    });
+    expect(forced.status).toBe(200);
+    expect(await forced.json()).toEqual({ deleted: true });
+    expect((await metaRoute.GET(req(`/metas/${id}`, { key: ownerKey }), { params: Promise.resolve({ id }) })).status).toBe(404);
+  });
+
+  it('pendências incluem as parcelas futuras projetadas da dívida (projected: true), recalculando após pagamento maior', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Projeção teste', target: '900.00', monthly_amount: '300.00', due_day: 20 } }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+
+    const before = await (await pendencias.GET(req('/pendencias?status=pending&limit=100', { key: ownerKey }), noParams)).json();
+    const projectedBefore = before.data.filter((b: { debt_id?: string }) => b.debt_id === id);
+    expect(projectedBefore).toHaveLength(2); // 3 parcelas de 300: 1 já materializada + 2 projetadas
+    expect(projectedBefore.every((p: { projected: boolean }) => p.projected === true)).toBe(true);
+
+    await dividaPagamentosRoute.POST(req(`/dividas/${id}/pagamentos`, { method: 'POST', key: ownerKey, body: { amount: '900.00' } }), {
+      params: Promise.resolve({ id }),
+    });
+    const after = await (await pendencias.GET(req('/pendencias?status=pending&limit=100', { key: ownerKey }), noParams)).json();
+    expect(after.data.some((b: { debt_id?: string }) => b.debt_id === id)).toBe(false);
+  });
+
+  it('a parcela pendente reflete o account_id atual da dívida ao vincular depois via PATCH', async () => {
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', { method: 'POST', key: ownerKey, body: { name: 'Conta depois', target: '200.00', monthly_amount: '100.00', due_day: 15 } }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+    expect(created.debt.account_id).toBeNull();
+
+    await dividaRoute.PATCH(req(`/dividas/${id}`, { method: 'PATCH', key: ownerKey, body: { account_id: w1.defaultAccountId } }), {
+      params: Promise.resolve({ id }),
+    });
+
+    const pending = await (await billsRoute.GET(req('/bills?status=pending', { key: ownerKey }), noParams)).json();
+    const bill = pending.data.find((b: { category: { id: string } | null }) => b.category?.id === created.debt.category.id);
+    expect(bill.account_id).toBe(w1.defaultAccountId);
+  });
+});

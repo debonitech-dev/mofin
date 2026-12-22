@@ -2,7 +2,7 @@ import 'server-only';
 import { addMonths, differenceInCalendarMonths, format, getMonth, lastDayOfMonth, parseISO, setDate } from 'date-fns';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { todayInTz } from '@/lib/dates';
-import { bills, categories, debts, transactions } from '@/server/db/schema';
+import { bills, budgets, categories, debts, goals, importRows, recurringRules, transactions } from '@/server/db/schema';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import type { WalletContext } from './context';
 
@@ -215,8 +215,41 @@ async function ensureDebtsParentCategory(ctx: WalletContext): Promise<string> {
   return row!.id;
 }
 
+/** Categoria com `normalized` está arquivada e sem dívida/meta ativa usando-a? Então pode ser reaproveitada. */
+async function findReusableArchivedCategory(ctx: WalletContext, normalized: string): Promise<string | null> {
+  const [existing] = await ctx.db
+    .select({ id: categories.id, archivedAt: categories.archivedAt })
+    .from(categories)
+    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.kind, 'expense'), eq(categories.nameNormalized, normalized)))
+    .limit(1);
+  if (!existing?.archivedAt) return null;
+
+  const [usedByDebt] = await ctx.db
+    .select({ id: debts.id })
+    .from(debts)
+    .where(and(eq(debts.walletId, ctx.walletId), eq(debts.categoryId, existing.id), isNull(debts.archivedAt)))
+    .limit(1);
+  if (usedByDebt) return null;
+  const [usedByGoal] = await ctx.db
+    .select({ id: goals.id })
+    .from(goals)
+    .where(and(eq(goals.walletId, ctx.walletId), eq(goals.categoryId, existing.id), isNull(goals.archivedAt)))
+    .limit(1);
+  if (usedByGoal) return null;
+
+  return existing.id;
+}
+
 async function createDebtCategory(ctx: WalletContext, debtName: string): Promise<string> {
   const parentId = await ensureDebtsParentCategory(ctx);
+
+  // Dívida/meta anterior com o mesmo nome foi excluída (force=true) ou
+  // arquivada: reaproveita a categoria em vez de nascer numerada "(2)", "(3)".
+  const reusable = await findReusableArchivedCategory(ctx, normalizeCategoryName(debtName));
+  if (reusable) {
+    await ctx.db.update(categories).set({ archivedAt: null, parentId }).where(eq(categories.id, reusable));
+    return reusable;
+  }
 
   let name = debtName;
   let normalized = normalizeCategoryName(name);
@@ -344,6 +377,50 @@ export async function listDebts(ctx: WalletContext, options: { includeArchived?:
   return rows.map((r) => withProgress(r.debt, r.categoryName, paid.get(r.debt.categoryId) ?? 0, pending.get(r.debt.id)));
 }
 
+export interface ProjectedInstallment {
+  debtId: string;
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  accountId: string | null;
+  dueDate: string;
+  amountCents: number;
+}
+
+/**
+ * Parcelas futuras da dívida AINDA NÃO materializadas em `bills` (a parcela
+ * pendente atual já aparece lá normalmente) — projetadas no servidor a
+ * partir do saldo restante, plano e meses reforçados, nunca criadas como
+ * conta a pagar de verdade. Usado só por `/api/v1/pendencias`, que marca
+ * cada item com `projected: true`. Sem `dueUntil`, limita a 24 parcelas
+ * (2 anos) para não gerar uma lista enorme de dívidas de prazo muito longo.
+ */
+export async function listProjectedInstallments(ctx: WalletContext, options: { dueUntil?: string } = {}): Promise<ProjectedInstallment[]> {
+  const activeDebts = await listDebts(ctx);
+  const out: ProjectedInstallment[] = [];
+
+  for (const debt of activeDebts) {
+    if (debt.status !== 'active' || debt.nextDueDate === null || debt.remainingCents <= 0) continue;
+
+    const schedule = simulateInstallments(debt, debt.remainingCents, debt.nextDueDate, 25);
+    // schedule[0] é a parcela pendente, já materializada em `bills` — só as
+    // seguintes são "projetadas" (ainda não existem como linha no banco).
+    for (const installment of schedule.slice(1)) {
+      if (options.dueUntil !== undefined && installment.dueDate > options.dueUntil) break;
+      out.push({
+        debtId: debt.id,
+        name: debt.name,
+        categoryId: debt.categoryId,
+        categoryName: debt.categoryName,
+        accountId: debt.accountId,
+        dueDate: installment.dueDate,
+        amountCents: installment.amountCents,
+      });
+    }
+  }
+  return out;
+}
+
 export async function getDebt(ctx: WalletContext, debtId: string): Promise<DebtWithProgress | null> {
   const [row] = await ctx.db
     .select({ debt: debts, categoryName: categories.name })
@@ -467,7 +544,9 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
       const adjustedDueDate =
         patch.dueDay !== undefined ? dueDateInMonth(parseISO(pendingBill.dueDate), row.dueDay) : pendingBill.dueDate;
       const amountCents = installmentAmountFor(row, adjustedDueDate, remaining);
-      await tx.update(bills).set({ amountCents, dueDate: adjustedDueDate }).where(eq(bills.id, pendingBill.id));
+      // accountId sempre sincronizado com o da dívida — a parcela pendente
+      // nunca fica com uma cópia desatualizada de quando foi gerada.
+      await tx.update(bills).set({ amountCents, dueDate: adjustedDueDate, accountId: row.accountId }).where(eq(bills.id, pendingBill.id));
     }
 
     return row;
@@ -475,6 +554,35 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
 }
 
 export type HardDeleteResult = { ok: true } | { ok: false; linkedCount: number };
+
+/**
+ * Exclui de verdade a categoria dedicada se não tiver nenhuma outra
+ * referência (orçamento, regra recorrente, sugestão de importação) — nunca
+ * fica órfã sem uso. Com referência, arquiva (nunca falha a exclusão da
+ * dívida/meta por causa da categoria).
+ */
+async function deleteOrArchiveCategory(ctx: WalletContext, categoryId: string): Promise<void> {
+  const [usedByBudget] = await ctx.db.select({ id: budgets.id }).from(budgets).where(eq(budgets.categoryId, categoryId)).limit(1);
+  const [usedByRule] = await ctx.db
+    .select({ id: recurringRules.id })
+    .from(recurringRules)
+    .where(eq(recurringRules.categoryId, categoryId))
+    .limit(1);
+  const [usedByImport] = await ctx.db
+    .select({ id: importRows.id })
+    .from(importRows)
+    .where(eq(importRows.suggestedCategoryId, categoryId))
+    .limit(1);
+
+  if (!usedByBudget && !usedByRule && !usedByImport) {
+    await ctx.db.delete(categories).where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)));
+  } else {
+    await ctx.db
+      .update(categories)
+      .set({ archivedAt: new Date() })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId), isNull(categories.archivedAt)));
+  }
+}
 
 /**
  * Exclusão definitiva (`?force=true` na API). Recusa se houver pagamento
@@ -503,10 +611,7 @@ export async function hardDeleteDebt(ctx: WalletContext, debtId: string): Promis
 
     await tx.delete(bills).where(and(eq(bills.walletId, ctx.walletId), eq(bills.debtId, debtId)));
     await tx.delete(debts).where(and(eq(debts.walletId, ctx.walletId), eq(debts.id, debtId)));
-    await tx
-      .update(categories)
-      .set({ archivedAt: new Date() })
-      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, row.categoryId), isNull(categories.archivedAt)));
+    await deleteOrArchiveCategory({ ...ctx, db: tx }, row.categoryId);
     return { ok: true };
   });
 }

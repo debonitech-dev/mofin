@@ -339,6 +339,14 @@ Resposta `200`:
 
 `days_until_due` é negativo para contas vencidas.
 
+Com `status=pending` ou `all`, **`/pendencias`** (não `/bills`) também inclui as parcelas **futuras** de cada dívida ativa ainda não materializadas em `bills` — a parcela pendente atual já é um item normal; as seguintes (até `due_within_days`, ou até 24 parcelas sem esse filtro) vêm projetadas no servidor a partir do saldo restante, aporte mensal, `due_day` e meses reforçados, com `"id": null`, `"projected": true` e `"debt_id"`:
+
+```json
+{ "id": null, "description": "Parcela: Financiamento do carro", "amount_cents": 80000, "amount": "800.00", "due_date": "2027-02-10", "status": "pending", "is_overdue": false, "projected": true, "debt_id": "…", "category": { "id": "…", "name": "Financiamento do carro" }, "account_id": null }
+```
+
+Nunca viram uma conta a pagar de verdade: pagar mais ou menos que o planejado recalcula a projeção sozinha na próxima consulta. Para dar baixa, pague a parcela **não** projetada (a atual) em `/api/v1/bills/{id}` ou registre em `POST /api/v1/dividas/{id}/pagamentos`.
+
 ### POST /api/v1/bills
 
 Escopo: `bills:write`. Cria uma conta a pagar com `status: "pending"`.
