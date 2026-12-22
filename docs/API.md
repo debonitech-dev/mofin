@@ -65,6 +65,7 @@ Todo erro segue o formato abaixo, sem stack trace nem detalhes internos:
 | 422 | `account_not_found` | Conta informada não existe (ver nota abaixo) |
 | 422 | `invalid_phone` | `/contatos`: telefone fora do formato E.164 |
 | 422 | `user_not_found` | `/contatos`: `user_id` não é membro da carteira |
+| 422 | `author_not_found` | `/notificacoes`: `author_user_id`/`user_id` não é membro da carteira |
 | 429 | `rate_limited` | Limite excedido. Lê o header `Retry-After` (segundos) |
 | 500 | `internal_error` | Erro inesperado. Informe o `X-Request-Id` ao suporte |
 
@@ -109,6 +110,8 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `contacts:write` | `POST /contatos`, `PATCH /contatos/{id}`, `DELETE /contatos/{id}` (e só funciona com chave do dono da carteira) |
 
 `GET /contatos?phone=` também aceita uma chave com `transactions:write`. Assim o assistente consulta o remetente com a mesma chave com que lança, sem editar chaves antigas.
+
+| `notifications:write` | `GET/PATCH /notificacoes` (liga/desliga notificações push de um membro) |
 
 Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com `goals:read`/`goals:write` ganhou `debts:read`/`debts:write` automaticamente na migração — nenhuma chave em uso quebrou quando o recurso foi publicado. Para uma chave nova, marque os escopos de dívidas explicitamente.
 
@@ -845,11 +848,14 @@ Sem cadastro para o telefone (ou o membro saiu da carteira): `404` com `code: "n
 
 #### Fluxo recomendado para o assistente ("Muse")
 
-1. Ao receber a mensagem, pegue o telefone do remetente (o JID serve).
-2. Chame `GET /contatos?phone=<remetente>` com a chave da carteira de destino.
-3. Se vier `200`, envie `author_user_id: contact.user_id` no `POST /lancamentos`, e também em `POST /bills` e `POST /dividas`, se usar.
-4. Se vier `404`, **não** envie `author_user_id`. O lançamento cai no dono da chave, como antes.
-5. Pode guardar o resultado em cache por alguns minutos, por carteira e telefone. Erros `5xx`/`429` seguem o passo 4.
+1. **Peça os escopos certos na chave.** Para o fluxo completo abaixo, a chave usada pelo Muse em cada carteira precisa de `contacts:read` (ou `transactions:write`, que já basta para a consulta), `contacts:write` (só se o próprio Muse for cadastrar o telefone, ao invés do dono fazer isso pela UI em `/configuracoes/whatsapp`) e `notifications:write` (para ligar/desligar notificações a pedido de quem está no WhatsApp). Sem `contacts:write` nem `notifications:write`, o Muse ainda funciona — só não consegue se auto-cadastrar nem atender "desativa minhas notificações" — e deve avisar o usuário que falta conceder esses escopos na chave (tela `/configuracoes/api`).
+2. Ao receber a mensagem, pegue o telefone do remetente (o JID serve).
+3. Chame `GET /contatos?phone=<remetente>` com a chave da carteira de destino.
+4. Se vier `200`, envie `author_user_id: contact.user_id` no `POST /lancamentos`, e também em `POST /bills` e `POST /dividas`, se usar.
+5. Se vier `404` e a chave tiver `contacts:write`, o Muse pode se auto-cadastrar nessa conversa: pergunte "você é [nome de algum membro]?" (liste `GET /contatos` para ver quem já tem telefone e infira quem falta) e, confirmado, chame `POST /contatos` com o telefone do remetente e o `user_id` da pessoa. Sem `contacts:write`, apenas avise que o telefone não está cadastrado e que o dono da carteira pode cadastrá-lo em `/configuracoes/whatsapp`.
+6. Se vier `404` e não quiser/puder se auto-cadastrar nesta mensagem, **não** envie `author_user_id`. O lançamento cai no dono da chave, como antes.
+7. Pode guardar o resultado em cache por alguns minutos, por carteira e telefone. Erros `5xx`/`429` seguem o passo 6.
+8. **Ligar/desligar notificações:** quando o usuário pedir algo como "desativa minhas notificações" ou "quero voltar a receber avisos", resolva o `user_id` dele como no passo 3 e chame `PATCH /notificacoes` com `{ "push_enabled": false|true, "author_user_id": contact.user_id }` (requer escopo `notifications:write`). Confirme de volta no WhatsApp o novo estado.
 
 ### POST /api/v1/contatos
 
@@ -875,6 +881,34 @@ Escopo `contacts:write`, só dono. Corpo com `phone_number` e/ou `user_id` (mesm
 ### DELETE /api/v1/contatos/{id}
 
 Escopo `contacts:write`, só dono. Responde `200` com `{ "deleted": true }`, ou `404`.
+
+---
+
+### GET /api/v1/notificacoes
+
+Consulta o interruptor "Receber notificações" (`users.push_enabled`) de um membro. Escopo `notifications:write`.
+
+```bash
+curl -s "https://<app>.vercel.app/api/v1/notificacoes?user_id=<uuid>" \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+Sem `user_id`, responde sobre o dono da chave. Resposta `200`: `{ "user_id": "…", "push_enabled": true }`. `user_id` que não pertence à carteira: `422 author_not_found`.
+
+### PATCH /api/v1/notificacoes
+
+Liga/desliga notificações push de um membro. Escopo `notifications:write`.
+
+```json
+{ "push_enabled": false, "author_user_id": "…" }
+```
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `push_enabled` | sim | `true`/`false` |
+| `author_user_id` | não | Deve ser membro da carteira. Sem este campo, afeta o dono da chave — resolva o remetente com `GET /contatos?phone=` primeiro (ver "Fluxo recomendado" acima) |
+
+Resposta `200`: `{ "user_id": "…", "push_enabled": false }`. `author_user_id` que não pertence à carteira: `422 author_not_found`.
 
 ---
 

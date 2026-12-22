@@ -628,6 +628,19 @@ export const patchContatoSchema = z
   });
 
 // ---------------------------------------------------------------------------
+// PATCH /api/v1/notificacoes
+// (interruptor "receber notificações"; author_user_id resolve o membro
+// quando a chave é compartilhada entre várias pessoas da carteira)
+// ---------------------------------------------------------------------------
+
+export const patchNotificacoesSchema = z
+  .object({
+    push_enabled: z.boolean(),
+    author_user_id: z.uuid().optional(),
+  })
+  .strict();
+
+// ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
 

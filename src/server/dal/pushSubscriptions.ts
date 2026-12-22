@@ -110,6 +110,19 @@ export async function setPushEnabled(ctx: WalletContext, enabled: boolean): Prom
   await ctx.db.update(users).set({ pushEnabled: enabled }).where(eq(users.id, ctx.userId));
 }
 
+/**
+ * Variante para a API v1 (`author_user_id`): ajusta a preferência de um
+ * membro específico da carteira, não necessariamente o dono da chave.
+ * O chamador deve ter confirmado via `isWalletMember` que `userId` pertence
+ * a `ctx.walletId` antes de chamar esta função.
+ */
+export async function setPushEnabledForUser(ctx: WalletContext, userId: string, enabled: boolean): Promise<void> {
+  await ctx.db
+    .update(users)
+    .set({ pushEnabled: enabled })
+    .where(and(eq(users.id, userId), eq(users.walletId, ctx.walletId)));
+}
+
 // ---------------------------------------------------------------------------
 // Envio (server/notifications/push.ts)
 // ---------------------------------------------------------------------------

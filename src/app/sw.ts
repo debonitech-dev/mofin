@@ -94,8 +94,12 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: "/icon.png",
-      badge: "/icon.png",
+      // Ícone grande (colorido) exibido no corpo da notificação.
+      icon: "/brand/icon-512.png",
+      // Android desenha o "badge" da barra de status usando só o canal alfa
+      // da imagem (vira silhueta monocromática) — por isso não reaproveitamos
+      // o ícone colorido aqui: sem badge próprio, o navegador cai no ícone
+      // pequeno padrão em vez de um quadrado sólido feio.
       data: { url: safeAppPath(payload.url) },
     }),
   );
