@@ -3,6 +3,7 @@ import { and, asc, eq, lte } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { getDb } from '@/server/db/client';
 import { categories, financialAccounts, recurringRules, wallets } from '@/server/db/schema';
+import { logger } from '@/server/security/logger';
 import { isUniqueViolation } from './apiV1';
 import { autoPayDueBills } from './bills';
 import type { Database, WalletContext } from './context';
@@ -418,13 +419,21 @@ export async function materializeDueRecurringForAllWallets(
   let autoPaid = 0;
   for (const wallet of walletRows) {
     // `userId` é sempre sobrescrito por regra dentro de `materializeDueRecurring`
-    // (autor = `created_by_user_id` da regra) — este valor nunca chega a ser
-    // usado para criar lançamentos, só precisa satisfazer o tipo `WalletContext`.
+    // (autor = `created_by_user_id` da regra ou da conta) — este valor nunca
+    // chega a ser usado para criar lançamentos, só precisa satisfazer o tipo
+    // `WalletContext`.
     const ctx: WalletContext = { db, walletId: wallet.id, userId: wallet.id, role: 'owner' };
-    const result = await materializeDueRecurring(ctx, { today });
-    created += result.created;
-    rulesProcessed += result.rulesProcessed;
-    autoPaid += result.autoPaid;
+    try {
+      const result = await materializeDueRecurring(ctx, { today });
+      created += result.created;
+      rulesProcessed += result.rulesProcessed;
+      autoPaid += result.autoPaid;
+    } catch {
+      // Isola falhas por carteira: uma regra/conta com dado inválido numa
+      // carteira nunca pode travar o cron global e deixar as demais
+      // carteiras sem materialização/baixa automática no dia.
+      logger.error({ event: 'cron_wallet_failed', walletId: wallet.id });
+    }
   }
   return { created, rulesProcessed, autoPaid };
 }

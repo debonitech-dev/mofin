@@ -578,7 +578,7 @@ export async function cancelBillSeries(ctx: WalletContext, recurrenceId: string)
  */
 export async function autoPayDueBills(ctx: WalletContext, today: string): Promise<{ paid: number }> {
   const due = await ctx.db
-    .select({ id: bills.id })
+    .select({ id: bills.id, createdByUserId: bills.createdByUserId })
     .from(bills)
     .where(
       and(
@@ -591,7 +591,12 @@ export async function autoPayDueBills(ctx: WalletContext, today: string): Promis
 
   let paid = 0;
   for (const row of due) {
-    const result = await markBillStatus(ctx, row.id, { status: 'paid', paidDate: today }, today);
+    // Autor do lançamento = quem criou a conta (mesma regra de atribuição
+    // de `materializeDueRecurring`), nunca o `ctx.userId` de quem/o que
+    // disparou a baixa (cron global não tem usuário real; o fallback do
+    // layout seria quem só visitou a página).
+    const billCtx: WalletContext = { ...ctx, userId: row.createdByUserId };
+    const result = await markBillStatus(billCtx, row.id, { status: 'paid', paidDate: today }, today);
     if (result.outcome === 'updated') paid++;
   }
   return { paid };
