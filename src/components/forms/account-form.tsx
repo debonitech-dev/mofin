@@ -83,7 +83,7 @@ export function AccountForm({
           required
           value={type}
           onChange={(e) => setType(e.target.value as (typeof ACCOUNT_TYPES)[number]['value'])}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           {ACCOUNT_TYPES.map((t) => (
             <option key={t.value} value={t.value}>

@@ -133,7 +133,7 @@ export default async function ContasAPagarPage({
   const totalCents = realCents + projectedCents;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Contas a pagar</h1>
         <NewBillDialog accounts={accountOptions} categories={categoryOptions} />

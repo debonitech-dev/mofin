@@ -76,7 +76,7 @@ export function ApiKeysManager({ keys, isOwner }: { keys: ApiKeyRow[]; isOwner: 
         <NewKeyPanel plaintext={newKey.plaintext} name={newKey.name} onDone={() => setDismissedKey(newKey.plaintext)} />
       ) : null}
 
-      <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+      <section className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="text-sm font-semibold">Gerar nova chave</h2>
         <form action={formAction} className="space-y-3">
           <label className="block space-y-1 text-sm">
@@ -86,7 +86,7 @@ export function ApiKeysManager({ keys, isOwner }: { keys: ApiKeyRow[]; isOwner: 
               required
               maxLength={60}
               placeholder="Ex.: Meu assistente de WhatsApp"
-              className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           </label>
           <fieldset className="space-y-2 text-sm">
@@ -152,7 +152,7 @@ function NewKeyPanel({ plaintext, name, onDone }: { plaintext: string; name: str
   return (
     <section
       role="alert"
-      className="space-y-3 rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4"
+      className="space-y-3 rounded-xl border border-amber-500/50 bg-amber-500/10 p-4"
       data-testid="new-api-key"
     >
       <div className="flex items-start gap-2">
@@ -164,7 +164,7 @@ function NewKeyPanel({ plaintext, name, onDone }: { plaintext: string; name: str
           </p>
         </div>
       </div>
-      <code className="block break-all rounded-lg border border-border bg-background p-3 font-mono text-xs select-all">
+      <code className="block break-all rounded-xl border border-border bg-background p-3 font-mono text-xs select-all">
         {plaintext}
       </code>
       <div className="flex flex-wrap gap-2">
@@ -324,7 +324,7 @@ function ManagedWalletSection({ wallet }: { wallet: ManagedWalletRow }) {
   const revoked = wallet.keys.filter((k) => k.revokedAt);
 
   return (
-    <div className="space-y-3 rounded-2xl border border-border bg-card p-4">
+    <div className="space-y-3 rounded-xl border border-border bg-card p-4">
       <h3 className="font-semibold">{wallet.walletName}</h3>
 
       {newKey ? (
@@ -362,7 +362,7 @@ function ManagedWalletSection({ wallet }: { wallet: ManagedWalletRow }) {
               required
               maxLength={60}
               placeholder="Ex.: Assistente de WhatsApp"
-              className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="h-9 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
             />
           </label>
           <fieldset className="space-y-2 text-sm">

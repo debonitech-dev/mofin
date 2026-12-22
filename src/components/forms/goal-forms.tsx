@@ -3,10 +3,11 @@
 import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { archiveGoalAction, createGoalAction, updateGoalAction, type GoalFormState } from "@/server/actions/goals";
 
 const inputClass =
-  "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+  "h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 const KIND_OPTIONS = [
   { value: "saving", label: "Poupança / juntar dinheiro" },
@@ -118,7 +119,7 @@ export function NewGoalForm() {
   const [state, action, pending] = useActionState<GoalFormState, FormData>(createGoalAction, { status: "idle" });
 
   return (
-    <form action={action} className="space-y-3 rounded-2xl border border-border bg-card p-4">
+    <form action={action} className="space-y-3 rounded-xl border border-border bg-card p-4">
       <h2 className="font-semibold">Nova meta</h2>
       <div>
         <label htmlFor="goal-name" className="block text-sm font-medium">
@@ -145,7 +146,7 @@ export function NewGoalForm() {
         <input id="goal-target" name="target" required placeholder="R$ 0,00" className={inputClass} />
       </div>
       <PlanFields idPrefix="goal-new" defaultMode="none" />
-      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+      <p className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
         Criamos uma categoria dedicada para esta meta. O progresso acompanha os lançamentos (receita e despesa) que
         você fizer nela em <strong>Lançamentos</strong> — nada é alocado automaticamente ao criar a meta.
       </p>
@@ -252,53 +253,57 @@ export function GoalItem({
   const [editing, setEditing] = useState(false);
 
   return (
-    <li className="space-y-3 rounded-xl border border-border bg-card p-3 text-sm">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate font-medium">{goal.name}</p>
+    <li>
+      <Card size="sm">
+        <CardContent className="space-y-3 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate font-medium">{goal.name}</p>
+              <p className="text-xs text-muted-foreground">
+                {KIND_LABEL[goal.kind] ?? goal.kind} · categoria: {goal.categoryName}
+                {goal.targetDate
+                  ? ` · ${goal.monthlyAmountCents ? "data projetada" : "prazo"} ${goal.targetDate.slice(0, 10)}`
+                  : ""}
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
+                {editing ? "Fechar" : "Editar"}
+              </Button>
+              <form action={archiveGoalAction}>
+                <input type="hidden" name="id" value={goal.id} />
+                <Button type="submit" variant="destructive" size="sm">
+                  Arquivar
+                </Button>
+              </form>
+            </div>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${goal.progressPct}%` }} />
+          </div>
           <p className="text-xs text-muted-foreground">
-            {KIND_LABEL[goal.kind] ?? goal.kind} · categoria: {goal.categoryName}
-            {goal.targetDate
-              ? ` · ${goal.monthlyAmountCents ? "data projetada" : "prazo"} ${goal.targetDate.slice(0, 10)}`
-              : ""}
+            {formatCents(goal.currentAmountCents)} de {formatCents(goal.targetAmountCents)} ({goal.progressPct}%)
           </p>
-        </div>
-        <div className="flex shrink-0 gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
-            {editing ? "Fechar" : "Editar"}
-          </Button>
-          <form action={archiveGoalAction}>
-            <input type="hidden" name="id" value={goal.id} />
-            <Button type="submit" variant="destructive" size="sm">
-              Arquivar
-            </Button>
-          </form>
-        </div>
-      </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-primary" style={{ width: `${goal.progressPct}%` }} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {formatCents(goal.currentAmountCents)} de {formatCents(goal.targetAmountCents)} ({goal.progressPct}%)
-      </p>
-      {goal.monthlyContributionCents !== null ? (
-        <p className="text-xs text-muted-foreground">
-          Aporte mensal em “Contas a pagar”: {formatCents(goal.monthlyContributionCents)}
-        </p>
-      ) : null}
-      {editing ? (
-        <EditGoalForm
-          goal={{
-            id: goal.id,
-            name: goal.name,
-            kind: goal.kind,
-            targetAmountCents: goal.targetAmountCents,
-            targetDate: goal.targetDate,
-            monthlyAmountCents: goal.monthlyAmountCents,
-          }}
-          onDone={() => setEditing(false)}
-        />
-      ) : null}
+          {goal.monthlyContributionCents !== null ? (
+            <p className="text-xs text-muted-foreground">
+              Aporte mensal em “Contas a pagar”: {formatCents(goal.monthlyContributionCents)}
+            </p>
+          ) : null}
+          {editing ? (
+            <EditGoalForm
+              goal={{
+                id: goal.id,
+                name: goal.name,
+                kind: goal.kind,
+                targetAmountCents: goal.targetAmountCents,
+                targetDate: goal.targetDate,
+                monthlyAmountCents: goal.monthlyAmountCents,
+              }}
+              onDone={() => setEditing(false)}
+            />
+          ) : null}
+        </CardContent>
+      </Card>
     </li>
   );
 }

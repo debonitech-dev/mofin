@@ -40,7 +40,7 @@ export default async function ContasPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Contas e cartões</h1>
         <NewAccountDialog />

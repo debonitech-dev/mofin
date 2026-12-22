@@ -3,10 +3,11 @@
 import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { archiveDebtAction, createDebtAction, updateDebtAction, type DebtFormState } from "@/server/actions/debts";
 
 const inputClass =
-  "h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+  "h-10 w-full rounded-xl border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 const MONTH_OPTIONS = [
   { value: 1, label: "Jan" },
@@ -173,7 +174,7 @@ export function NewDebtForm() {
   const [state, action, pending] = useActionState<DebtFormState, FormData>(createDebtAction, { status: "idle" });
 
   return (
-    <form action={action} className="space-y-3 rounded-2xl border border-border bg-card p-4">
+    <form action={action} className="space-y-3 rounded-xl border border-border bg-card p-4">
       <h2 className="font-semibold">Nova dívida</h2>
       <div>
         <label htmlFor="debt-name" className="block text-sm font-medium">
@@ -195,7 +196,7 @@ export function NewDebtForm() {
         <input id="debt-due-day" name="dueDay" type="number" min={1} max={31} required defaultValue={10} className={inputClass} />
       </div>
       <BoostFields idPrefix="debt-new" defaultBoostMonths={[]} />
-      <p className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+      <p className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
         Criamos uma categoria dedicada e já geramos a primeira conta a pagar mensal. Pagar a mais abate o saldo e
         encurta o prazo sozinho — a última parcela nunca passa do que ainda falta.
       </p>
@@ -310,59 +311,63 @@ export function DebtItem({
   const paidOff = debt.status === "paid_off";
 
   return (
-    <li className="space-y-3 rounded-xl border border-border bg-card p-3 text-sm">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate font-medium">{debt.name}</p>
-          <p className="text-xs text-muted-foreground">
-            {paidOff ? "Quitada" : `Vencimento todo dia ${debt.dueDay}`}
-            {debt.targetDate
-              ? ` · prazo ${formatDate(debt.targetDate)}`
-              : debt.projectedPayoffDate
-                ? ` · previsão de quitar em ${formatDate(debt.projectedPayoffDate)}`
-                : ""}
-          </p>
-        </div>
-        {!paidOff ? (
-          <div className="flex shrink-0 gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
-              {editing ? "Fechar" : "Editar"}
-            </Button>
-            <form action={archiveDebtAction}>
-              <input type="hidden" name="id" value={debt.id} />
-              <Button type="submit" variant="destructive" size="sm">
-                Arquivar
-              </Button>
-            </form>
+    <li>
+      <Card size="sm">
+        <CardContent className="space-y-3 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate font-medium">{debt.name}</p>
+              <p className="text-xs text-muted-foreground">
+                {paidOff ? "Quitada" : `Vencimento todo dia ${debt.dueDay}`}
+                {debt.targetDate
+                  ? ` · prazo ${formatDate(debt.targetDate)}`
+                  : debt.projectedPayoffDate
+                    ? ` · previsão de quitar em ${formatDate(debt.projectedPayoffDate)}`
+                    : ""}
+              </p>
+            </div>
+            {!paidOff ? (
+              <div className="flex shrink-0 gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setEditing((v) => !v)}>
+                  {editing ? "Fechar" : "Editar"}
+                </Button>
+                <form action={archiveDebtAction}>
+                  <input type="hidden" name="id" value={debt.id} />
+                  <Button type="submit" variant="destructive" size="sm">
+                    Arquivar
+                  </Button>
+                </form>
+              </div>
+            ) : null}
           </div>
-        ) : null}
-      </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-primary" style={{ width: `${debt.percentPaid}%` }} />
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Pago {formatCents(debt.paidAmountCents)} de {formatCents(debt.totalAmountCents)} ({debt.percentPaid}%) — falta{" "}
-        {formatCents(debt.remainingCents)}
-      </p>
-      {debt.nextDueDate && debt.nextAmountCents !== null ? (
-        <p className="text-xs text-muted-foreground">
-          Próxima parcela: {formatCents(debt.nextAmountCents)} em {formatDate(debt.nextDueDate)} (Contas a pagar)
-        </p>
-      ) : null}
-      {editing ? (
-        <EditDebtForm
-          debt={{
-            id: debt.id,
-            name: debt.name,
-            monthlyAmountCents: debt.monthlyAmountCents,
-            targetDate: debt.targetDate,
-            dueDay: debt.dueDay,
-            boostMonths: debt.boostMonths,
-            boostAmountCents: debt.boostAmountCents,
-          }}
-          onDone={() => setEditing(false)}
-        />
-      ) : null}
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${debt.percentPaid}%` }} />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Pago {formatCents(debt.paidAmountCents)} de {formatCents(debt.totalAmountCents)} ({debt.percentPaid}%) — falta{" "}
+            {formatCents(debt.remainingCents)}
+          </p>
+          {debt.nextDueDate && debt.nextAmountCents !== null ? (
+            <p className="text-xs text-muted-foreground">
+              Próxima parcela: {formatCents(debt.nextAmountCents)} em {formatDate(debt.nextDueDate)} (Contas a pagar)
+            </p>
+          ) : null}
+          {editing ? (
+            <EditDebtForm
+              debt={{
+                id: debt.id,
+                name: debt.name,
+                monthlyAmountCents: debt.monthlyAmountCents,
+                targetDate: debt.targetDate,
+                dueDay: debt.dueDay,
+                boostMonths: debt.boostMonths,
+                boostAmountCents: debt.boostAmountCents,
+              }}
+              onDone={() => setEditing(false)}
+            />
+          ) : null}
+        </CardContent>
+      </Card>
     </li>
   );
 }

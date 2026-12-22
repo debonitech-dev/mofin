@@ -64,7 +64,7 @@ export function BillForm({
           id="categoryId"
           name="categoryId"
           defaultValue=""
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">A revisar (sem categoria)</option>
           {categories.map((c) => (
@@ -83,7 +83,7 @@ export function BillForm({
           value={accountId}
           onChange={(e) => setAccountId(e.target.value)}
           required={autoPay}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">A definir ao pagar</option>
           {accounts.map((a) => (

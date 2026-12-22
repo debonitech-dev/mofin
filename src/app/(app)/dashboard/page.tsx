@@ -57,7 +57,7 @@ export default async function DashboardPage({
     ]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-lg font-semibold">Dashboard</h1>
       </div>

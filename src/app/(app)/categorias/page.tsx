@@ -5,6 +5,7 @@ import { EditCategoryDialog } from '@/components/forms/edit-category-dialog';
 import { NewCategoryDialog } from '@/components/forms/new-category-dialog';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { archiveCategoryAction } from '@/server/actions/categories';
 import { listCategories, type Category, type CategoryWithChildren } from '@/server/dal/categories';
@@ -32,7 +33,7 @@ export default async function CategoriasPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">Categorias</h1>
       </div>
@@ -100,30 +101,32 @@ function CategoryRow({
   parentOptions: { id: string; name: string }[];
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card p-3 text-sm">
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className="size-2.5 shrink-0 rounded-full"
-          style={{ backgroundColor: category.color ?? 'var(--muted-foreground)' }}
-          aria-hidden="true"
-        />
-        <span className="truncate font-medium">{category.name}</span>
-        {category.isSystem ? <Badge variant="outline">Sistema</Badge> : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <EditCategoryDialog
-          category={{ ...category, kind }}
-          parentOptions={parentOptions}
-          locked={category.isSystem}
-        />
-        {category.isSystem ? null : (
-          <ArchiveButton
-            id={category.id}
-            label={`a categoria “${category.name}”`}
-            action={archiveCategoryAction}
+    <Card size="sm">
+      <CardContent className="flex items-center justify-between gap-2 text-sm">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: category.color ?? 'var(--muted-foreground)' }}
+            aria-hidden="true"
           />
-        )}
-      </div>
-    </div>
+          <span className="truncate font-medium">{category.name}</span>
+          {category.isSystem ? <Badge variant="outline">Sistema</Badge> : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <EditCategoryDialog
+            category={{ ...category, kind }}
+            parentOptions={parentOptions}
+            locked={category.isSystem}
+          />
+          {category.isSystem ? null : (
+            <ArchiveButton
+              id={category.id}
+              label={`a categoria “${category.name}”`}
+              action={archiveCategoryAction}
+            />
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -77,7 +77,7 @@ export default async function LancamentosPage({
 
   if (total === 0 && !hasAnyFilter) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-lg font-semibold">Lançamentos</h1>
           <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
@@ -104,7 +104,7 @@ export default async function LancamentosPage({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-lg font-semibold">Lançamentos</h1>
         <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
@@ -123,7 +123,7 @@ export default async function LancamentosPage({
         <select
           name="conta"
           defaultValue={get('conta') ?? ''}
-          className="h-8 rounded-lg border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
+          className="h-8 rounded-xl border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
         >
           <option value="">Todas as contas</option>
           {accounts.map((a) => (
@@ -135,7 +135,7 @@ export default async function LancamentosPage({
         <select
           name="categoria"
           defaultValue={get('categoria') ?? ''}
-          className="h-8 rounded-lg border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
+          className="h-8 rounded-xl border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
         >
           <option value="">Todas as categorias</option>
           {categories.map((c) => (
@@ -147,7 +147,7 @@ export default async function LancamentosPage({
         <select
           name="autor"
           defaultValue={get('autor') ?? ''}
-          className="h-8 rounded-lg border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
+          className="h-8 rounded-xl border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
         >
           <option value="">Todos os autores</option>
           {members.map((m) => (
@@ -159,7 +159,7 @@ export default async function LancamentosPage({
         <select
           name="origem"
           defaultValue={get('origem') ?? ''}
-          className="h-8 rounded-lg border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
+          className="h-8 rounded-xl border border-input bg-transparent px-2 text-xs outline-none dark:bg-input/30"
         >
           <option value="">Todas as origens</option>
           {Object.entries(SOURCE_LABELS).map(([value, label]) => (
@@ -216,7 +216,7 @@ export default async function LancamentosPage({
           <Link
             aria-disabled={page <= 1}
             href={`/lancamentos?${buildQuery(sp, { pagina: String(Math.max(1, page - 1)) })}`}
-            className={`rounded-lg border border-border px-2 py-1 ${page <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-muted'}`}
+            className={`rounded-xl border border-border px-2 py-1 ${page <= 1 ? 'pointer-events-none opacity-40' : 'hover:bg-muted'}`}
           >
             Anterior
           </Link>
@@ -226,7 +226,7 @@ export default async function LancamentosPage({
           <Link
             aria-disabled={page >= totalPages}
             href={`/lancamentos?${buildQuery(sp, { pagina: String(Math.min(totalPages, page + 1)) })}`}
-            className={`rounded-lg border border-border px-2 py-1 ${
+            className={`rounded-xl border border-border px-2 py-1 ${
               page >= totalPages ? 'pointer-events-none opacity-40' : 'hover:bg-muted'
             }`}
           >

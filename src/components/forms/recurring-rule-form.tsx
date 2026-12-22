@@ -70,7 +70,7 @@ export function RecurringRuleForm({
 
       <div className="grid grid-cols-2 gap-2">
         <label
-          className={`flex cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium ${
+          className={`flex cursor-pointer items-center justify-center rounded-xl border py-2 text-sm font-medium ${
             type === 'expense'
               ? 'border-destructive bg-destructive/10 text-destructive'
               : 'border-border'
@@ -87,7 +87,7 @@ export function RecurringRuleForm({
           Despesa
         </label>
         <label
-          className={`flex cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium ${
+          className={`flex cursor-pointer items-center justify-center rounded-xl border py-2 text-sm font-medium ${
             type === 'income' ? 'border-income bg-income/10 text-income' : 'border-border'
           }`}
         >
@@ -134,7 +134,7 @@ export function RecurringRuleForm({
           name="accountId"
           required
           defaultValue={defaultValues?.accountId ?? ''}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="" disabled>
             Selecione a conta
@@ -153,7 +153,7 @@ export function RecurringRuleForm({
           id="categoryId"
           name="categoryId"
           defaultValue={defaultValues?.categoryId ?? ''}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">A revisar (sem categoria)</option>
           {visibleCategories.map((c) => (
@@ -173,7 +173,7 @@ export function RecurringRuleForm({
             required
             value={frequency}
             onChange={(e) => setFrequency(e.target.value as typeof frequency)}
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
           >
             <option value="weekly">Semanal</option>
             <option value="monthly">Mensal</option>

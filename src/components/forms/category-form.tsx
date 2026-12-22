@@ -87,7 +87,7 @@ export function CategoryForm({
             name="kind"
             required
             defaultValue={defaultValues?.kind ?? 'expense'}
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
           >
             <option value="expense">Despesa</option>
             <option value="income">Receita</option>
@@ -104,7 +104,7 @@ export function CategoryForm({
             id="parentId"
             name="parentId"
             defaultValue={defaultValues?.parentId ?? ''}
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+            className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
           >
             <option value="">Nenhuma (categoria de primeiro nível)</option>
             {parentOptions

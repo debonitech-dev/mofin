@@ -28,7 +28,7 @@ async function MembersSection() {
 
   return (
     <div className="space-y-6">
-      <section className="space-y-3 rounded-2xl border border-border bg-card p-4">
+      <section className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="font-semibold">Membros</h2>
         <ul className="divide-y divide-border">
           {members.map((m) => (
@@ -53,7 +53,7 @@ async function MembersSection() {
       </section>
 
       {isOwner ? (
-        <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+        <section className="space-y-4 rounded-xl border border-border bg-card p-4">
           <h2 className="font-semibold">Convites</h2>
           <InviteMemberForm />
           {invitations.length > 0 ? (
@@ -80,7 +80,7 @@ async function MembersSection() {
       ) : null}
 
       {isOwner ? (
-        <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+        <section className="space-y-4 rounded-xl border border-border bg-card p-4">
           <div>
             <h2 className="font-semibold">Criar carteira para outra família</h2>
             <p className="text-sm text-muted-foreground">
@@ -116,7 +116,7 @@ export default function ConfiguracoesPage() {
     <div className="space-y-6">
       <h1 className="text-xl font-semibold">Configurações</h1>
 
-      <Suspense fallback={<div className="h-40 rounded-2xl border border-border bg-card" />}>
+      <Suspense fallback={<div className="h-40 rounded-xl border border-border bg-card" />}>
         <MembersSection />
       </Suspense>
 

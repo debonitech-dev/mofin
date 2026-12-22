@@ -164,7 +164,7 @@ function EntryForm({
 
       <div className="grid grid-cols-2 gap-2">
         <label
-          className={`flex cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium ${
+          className={`flex cursor-pointer items-center justify-center rounded-xl border py-2 text-sm font-medium ${
             type === 'expense'
               ? 'border-destructive bg-destructive/10 text-destructive'
               : 'border-border'
@@ -181,7 +181,7 @@ function EntryForm({
           Despesa
         </label>
         <label
-          className={`flex cursor-pointer items-center justify-center rounded-lg border py-2 text-sm font-medium ${
+          className={`flex cursor-pointer items-center justify-center rounded-xl border py-2 text-sm font-medium ${
             type === 'income' ? 'border-income bg-income/10 text-income' : 'border-border'
           }`}
         >
@@ -251,7 +251,7 @@ function EntryForm({
           id="accountId"
           name="accountId"
           defaultValue={defaultValues?.accountId ?? ''}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">Conta padrão da carteira</option>
           {accounts.map((a) => (
@@ -268,7 +268,7 @@ function EntryForm({
           id="categoryId"
           name="categoryId"
           defaultValue={defaultValues?.categoryId ?? ''}
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">A revisar (sem categoria)</option>
           {visibleCategories.map((c) => (
@@ -280,7 +280,7 @@ function EntryForm({
       </div>
 
       {isEdit ? null : (
-        <div className="space-y-2 rounded-lg border border-border p-2.5">
+        <div className="space-y-2 rounded-xl border border-border p-2.5">
           <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
             <input
               type="checkbox"
@@ -302,7 +302,7 @@ function EntryForm({
                     required
                     value={frequency}
                     onChange={(e) => setFrequency(e.target.value as typeof frequency)}
-                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+                    className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
                   >
                     <option value="weekly">Semanal</option>
                     <option value="monthly">Mensal</option>
@@ -446,7 +446,7 @@ function TransferForm({ accounts }: { accounts: AccountOption[] }) {
           id="fromAccountId"
           name="fromAccountId"
           required
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">Selecione a conta de origem</option>
           {accounts.map((a) => (
@@ -463,7 +463,7 @@ function TransferForm({ accounts }: { accounts: AccountOption[] }) {
           id="toAccountId"
           name="toAccountId"
           required
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+          className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
           <option value="">Selecione a conta de destino</option>
           {accounts.map((a) => (
