@@ -126,7 +126,11 @@ export default async function ContasAPagarPage({
   const sortedOverdue = [...overdue]
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     .map((b) => billToRow(b, today));
-  const totalCents = sorted.reduce((sum, b) => sum + b.amountCents, 0) + sortedOverdue.reduce((sum, b) => sum + b.amountCents, 0);
+  const projectedCents = projectedRows.reduce((sum, b) => sum + b.amountCents, 0);
+  const realCents =
+    sorted.filter((b) => !b.projected).reduce((sum, b) => sum + b.amountCents, 0) +
+    sortedOverdue.reduce((sum, b) => sum + b.amountCents, 0);
+  const totalCents = realCents + projectedCents;
 
   return (
     <div className="space-y-4">
@@ -144,9 +148,23 @@ export default async function ContasAPagarPage({
 
       {sorted.length > 0 || sortedOverdue.length > 0 ? (
         <Card>
-          <CardContent className="flex items-center justify-between py-3">
-            <p className="text-sm text-muted-foreground">Total pendente no mês</p>
-            <p className="font-mono text-base font-semibold">{formatBRL(totalCents)}</p>
+          <CardContent className="space-y-1.5 py-3">
+            {projectedCents > 0 ? (
+              <>
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <p>Contas do mês</p>
+                  <p className="font-mono">{formatBRL(realCents)}</p>
+                </div>
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <p>Projetadas</p>
+                  <p className="font-mono">{formatBRL(projectedCents)}</p>
+                </div>
+              </>
+            ) : null}
+            <div className="flex items-center justify-between">
+              <p className="text-sm text-muted-foreground">Total pendente no mês</p>
+              <p className="font-mono text-base font-semibold">{formatBRL(totalCents)}</p>
+            </div>
           </CardContent>
         </Card>
       ) : null}
@@ -205,50 +223,50 @@ function BillList({ bills }: { bills: Row[] }) {
                       : undefined
               }
             >
-              <CardContent className="flex items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium break-words">{bill.description}</p>
-                    {bill.isOverdue ? (
-                      <Badge variant="destructive" className="shrink-0">
-                        Vencida
-                      </Badge>
-                    ) : urgency ? (
-                      <Badge className={`shrink-0 ${URGENCY_BADGE[urgency].className}`}>
-                        {URGENCY_BADGE[urgency].label}
-                      </Badge>
-                    ) : null}
-                    {bill.projected ? (
-                      <Badge variant="secondary" className="shrink-0">
-                        Projetada
-                      </Badge>
-                    ) : null}
-                    {bill.autoPay ? (
-                      <Badge variant="outline" className="shrink-0">
-                        Pix automático
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
+              <CardContent className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 break-words font-medium">{bill.description}</p>
+                  {bill.isOverdue ? (
+                    <Badge variant="destructive" className="shrink-0">
+                      Vencida
+                    </Badge>
+                  ) : urgency ? (
+                    <Badge className={`shrink-0 ${URGENCY_BADGE[urgency].className}`}>
+                      {URGENCY_BADGE[urgency].label}
+                    </Badge>
+                  ) : null}
+                  {bill.projected ? (
+                    <Badge variant="secondary" className="shrink-0">
+                      Projetada
+                    </Badge>
+                  ) : null}
+                  {bill.autoPay ? (
+                    <Badge variant="outline" className="shrink-0">
+                      Pix automático
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="min-w-0 text-xs text-muted-foreground">
                     Vence em {formatIsoDate(bill.dueDate)}
                     {bill.categoryName ? ` · ${bill.categoryName}` : ''}
                   </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <p
-                    className={`font-mono text-sm font-semibold ${
-                      bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
-                    }`}
-                  >
-                    {formatBRL(bill.amountCents)}
-                  </p>
-                  {bill.billId ? (
-                    <BillActions
-                      billId={bill.billId}
-                      amountCents={bill.amountCents}
-                      isDebtInstallment={bill.debtId !== null}
-                    />
-                  ) : null}
+                  <div className="flex shrink-0 items-center gap-3">
+                    <p
+                      className={`font-mono text-sm font-semibold ${
+                        bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
+                      }`}
+                    >
+                      {formatBRL(bill.amountCents)}
+                    </p>
+                    {bill.billId ? (
+                      <BillActions
+                        billId={bill.billId}
+                        amountCents={bill.amountCents}
+                        isDebtInstallment={bill.debtId !== null}
+                      />
+                    ) : null}
+                  </div>
                 </div>
               </CardContent>
             </Card>
