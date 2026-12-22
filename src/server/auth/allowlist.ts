@@ -67,6 +67,18 @@ export function isSignInAllowed(
   if (facts.memberOfWallet) return true;
   if (facts.hasPendingInvitation) return true;
 
+  return isBootstrapOwnerEmail(email, bootstrapOwnerEmail) && !facts.anyWalletExists;
+}
+
+/**
+ * `email` normaliza para o mesmo endereço que `bootstrapOwnerEmail`
+ * (`BOOTSTRAP_OWNER_EMAIL`). Único critério de "owner principal" (§ criação
+ * de carteiras vinculadas) — não depende de qual carteira a pessoa já
+ * administra, só da identidade fixada no deploy.
+ */
+export function isBootstrapOwnerEmail(email: string | null | undefined, bootstrapOwnerEmail: string | undefined): boolean {
   const bootstrap = bootstrapOwnerEmail ? tryNormalizeEmail(bootstrapOwnerEmail) : null;
-  return bootstrap !== null && bootstrap === email && !facts.anyWalletExists;
+  if (bootstrap === null) return false;
+  const normalized = tryNormalizeEmail(email ?? '');
+  return normalized !== null && normalized === bootstrap;
 }

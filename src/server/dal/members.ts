@@ -1,6 +1,6 @@
 import 'server-only';
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { tryNormalizeEmail, type SignInEligibility } from '@/server/auth/allowlist';
+import { isBootstrapOwnerEmail, tryNormalizeEmail, type SignInEligibility } from '@/server/auth/allowlist';
 import { getDb } from '@/server/db/client';
 import {
   apiKeys,
@@ -312,20 +312,44 @@ export async function removeMember(ctx: WalletContext, targetUserId: string): Pr
 }
 
 // ---------------------------------------------------------------------------
-// Carteiras vinculadas (§4.4.5): um owner cria uma carteira independente para
-// outra família (ex.: pais) sem entrar nela — o convidado é quem vira owner.
+// Carteiras vinculadas (§4.4.5): só o owner principal (dono da 1ª carteira,
+// BOOTSTRAP_OWNER_EMAIL) cria uma carteira independente para outra família
+// (ex.: pais) sem entrar nela — o convidado é quem vira owner. Owners de
+// outras carteiras continuam podendo convidar membros (inviteMember), mas
+// não criar carteiras novas.
 // ---------------------------------------------------------------------------
 
-export type CreateLinkedWalletResult = { kind: 'created'; walletId: string } | { kind: 'invalid-email' } | { kind: 'already-member' } | { kind: 'forbidden' };
+export type CreateLinkedWalletResult =
+  | { kind: 'created'; walletId: string }
+  | { kind: 'invalid-email' }
+  | { kind: 'already-member' }
+  | { kind: 'forbidden'; reason: 'not_owner' | 'not_bootstrap_owner' };
+
+/** `ctx.userId` normaliza para o mesmo e-mail que `bootstrapOwnerEmail` (owner principal). */
+export async function isCurrentUserBootstrapOwner(ctx: WalletContext, bootstrapOwnerEmail: string): Promise<boolean> {
+  const [currentUser] = await ctx.db.select({ email: users.email }).from(users).where(eq(users.id, ctx.userId)).limit(1);
+  return currentUser !== undefined && isBootstrapOwnerEmail(currentUser.email, bootstrapOwnerEmail);
+}
 
 /**
  * Cria uma carteira nova e independente (categorias padrão + conta "Carteira")
  * e convida `ownerEmail` como `owner` dela. Quem cria não vira membro: só
- * quem aceitar o convite entra. Só owners podem criar (defesa em profundidade;
- * a Server Action também checa).
+ * quem aceitar o convite entra. Só o owner principal (dono da 1ª carteira,
+ * `bootstrapOwnerEmail`) pode criar — defesa em profundidade; a Server Action
+ * e a UI também checam. Owners de outras carteiras continuam podendo convidar
+ * membros para a própria carteira (`inviteMember`), mas não criar carteiras novas.
  */
-export async function createLinkedWallet(ctx: WalletContext, name: string, rawOwnerEmail: string): Promise<CreateLinkedWalletResult> {
-  if (ctx.role !== 'owner') return { kind: 'forbidden' };
+export async function createLinkedWallet(
+  ctx: WalletContext,
+  name: string,
+  rawOwnerEmail: string,
+  bootstrapOwnerEmail: string,
+): Promise<CreateLinkedWalletResult> {
+  if (ctx.role !== 'owner') return { kind: 'forbidden', reason: 'not_owner' };
+  if (!(await isCurrentUserBootstrapOwner(ctx, bootstrapOwnerEmail))) {
+    return { kind: 'forbidden', reason: 'not_bootstrap_owner' };
+  }
+
   const email = tryNormalizeEmail(rawOwnerEmail);
   if (!email) return { kind: 'invalid-email' };
 

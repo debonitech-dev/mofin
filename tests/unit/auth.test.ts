@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { isSignInAllowed, normalizeEmail, tryNormalizeEmail } from '@/server/auth/allowlist';
+import { isBootstrapOwnerEmail, isSignInAllowed, normalizeEmail, tryNormalizeEmail } from '@/server/auth/allowlist';
 import {
   buildOtpMessage,
   clearTestMailbox,
@@ -23,6 +23,24 @@ describe('normalizeEmail', () => {
     }
     expect(tryNormalizeEmail(undefined)).toBeNull();
     expect(tryNormalizeEmail('x'.repeat(250) + '@b.com')).toBeNull();
+  });
+});
+
+describe('isBootstrapOwnerEmail', () => {
+  it('compara normalizado (case/espaço)', () => {
+    expect(isBootstrapOwnerEmail(' Dono@B.com ', 'dono@b.com')).toBe(true);
+    expect(isBootstrapOwnerEmail('dono@b.com', ' Dono@B.com ')).toBe(true);
+  });
+
+  it('e-mail diferente retorna false', () => {
+    expect(isBootstrapOwnerEmail('outro@b.com', 'dono@b.com')).toBe(false);
+  });
+
+  it('null/undefined/inválido retorna false', () => {
+    expect(isBootstrapOwnerEmail(null, 'dono@b.com')).toBe(false);
+    expect(isBootstrapOwnerEmail(undefined, 'dono@b.com')).toBe(false);
+    expect(isBootstrapOwnerEmail('dono@b.com', undefined)).toBe(false);
+    expect(isBootstrapOwnerEmail('invalido', 'dono@b.com')).toBe(false);
   });
 });
 

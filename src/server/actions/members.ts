@@ -78,7 +78,7 @@ export async function createLinkedWalletAction(_prev: MemberFormState, formData:
   const name = z.string().trim().min(1).max(60).safeParse(formData.get('name'));
   if (!name.success) return { error: 'Dê um nome à carteira (até 60 caracteres).' };
 
-  const result = await createLinkedWallet(ctx, name.data, String(formData.get('email') ?? ''));
+  const result = await createLinkedWallet(ctx, name.data, String(formData.get('email') ?? ''), getEnv().BOOTSTRAP_OWNER_EMAIL);
   switch (result.kind) {
     case 'created':
       logger.info({ event: 'linked_wallet_created', walletId: result.walletId, createdByUserId: ctx.userId });
@@ -89,7 +89,12 @@ export async function createLinkedWalletAction(_prev: MemberFormState, formData:
     case 'already-member':
       return { error: 'Esse e-mail já participa de uma carteira.' };
     case 'forbidden':
-      return { error: 'Apenas o dono de uma carteira pode criar outra.' };
+      return {
+        error:
+          result.reason === 'not_bootstrap_owner'
+            ? 'Apenas o owner principal pode criar novas carteiras.'
+            : 'Apenas o dono de uma carteira pode criar outra.',
+      };
   }
 }
 

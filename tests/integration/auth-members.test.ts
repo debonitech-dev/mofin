@@ -6,6 +6,7 @@ import { createTestWalletContext } from '@/server/dal/context';
 import {
   acceptPendingInvitation,
   createBootstrapWallet,
+  createLinkedWallet,
   getOnboardingState,
   getSignInEligibility,
   inviteMember,
@@ -117,6 +118,43 @@ describe('convites', () => {
       .set({ expiresAt: new Date(Date.now() - 1000) })
       .where(eq(walletInvitations.email, 'c@example.test'));
     expect((await getSignInEligibility('c@example.test', db)).hasPendingInvitation).toBe(false);
+  });
+});
+
+describe('criação de carteira vinculada (§ restrição ao bootstrap owner)', () => {
+  it('bootstrap owner cria carteira vinculada com sucesso', async () => {
+    const { ctx } = await bootstrap();
+    const result = await createLinkedWallet(ctx, 'Carteira dos pais', 'pais@example.test', OWNER);
+    expect(result.kind).toBe('created');
+  });
+
+  it('owner de outra carteira (não-bootstrap) recebe forbidden/not_bootstrap_owner', async () => {
+    const otherOwner = await insertUser('outro-owner@example.test');
+    const [wallet] = await db.insert(wallets).values({ name: 'Outra carteira', createdByUserId: null }).returning();
+    await db.update(users).set({ walletId: wallet!.id, role: 'owner' }).where(eq(users.id, otherOwner.id));
+    const ctx = createTestWalletContext({ db, walletId: wallet!.id, userId: otherOwner.id, role: 'owner' });
+
+    const result = await createLinkedWallet(ctx, 'Carteira nova', 'alguem@example.test', OWNER);
+    expect(result).toEqual({ kind: 'forbidden', reason: 'not_bootstrap_owner' });
+  });
+
+  it('member (role !== owner) recebe forbidden/not_owner, igual a hoje', async () => {
+    const { ctx, owner } = await bootstrap();
+    const member = await insertUser('membro@example.test', ctx.walletId, 'member');
+    const memberCtx = createTestWalletContext({ db, walletId: ctx.walletId, userId: member.id, role: 'member' });
+
+    const result = await createLinkedWallet(memberCtx, 'Carteira nova', 'alguem@example.test', OWNER);
+    expect(result).toEqual({ kind: 'forbidden', reason: 'not_owner' });
+    expect(owner).toBeDefined();
+  });
+
+  it('inviteMember continua funcionando para owner não-bootstrap, inalterado', async () => {
+    const otherOwner = await insertUser('outro-owner-2@example.test');
+    const [wallet] = await db.insert(wallets).values({ name: 'Outra carteira 2', createdByUserId: otherOwner.id }).returning();
+    await db.update(users).set({ walletId: wallet!.id, role: 'owner' }).where(eq(users.id, otherOwner.id));
+    const ctx = createTestWalletContext({ db, walletId: wallet!.id, userId: otherOwner.id, role: 'owner' });
+
+    expect(await inviteMember(ctx, 'convidado@example.test')).toBe('invited');
   });
 });
 

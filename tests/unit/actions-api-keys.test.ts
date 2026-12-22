@@ -103,7 +103,7 @@ describe('server/actions/apiKeys', () => {
     const { verifyApiKey } = await import('@/server/dal/apiKeys');
 
     const ctx = createTestWalletContext({ db: testDb, walletId, userId });
-    const linked = await createLinkedWallet(ctx, 'Carteira dos pais', 'pais@actions-apikeys.test');
+    const linked = await createLinkedWallet(ctx, 'Carteira dos pais', 'pais@actions-apikeys.test', 'owner@actions-apikeys.test');
     expect(linked.kind).toBe('created');
     if (linked.kind !== 'created') throw new Error('unreachable');
 

@@ -5,10 +5,11 @@ import { Suspense } from "react";
 
 import { CreateLinkedWalletForm, InviteMemberForm } from "@/components/forms/member-forms";
 import { Button } from "@/components/ui/button";
+import { getEnv } from "@/env";
 import { signOutAction } from "@/server/actions/auth";
 import { removeMemberAction, revokeInvitationAction } from "@/server/actions/members";
 import { requireWalletContext } from "@/server/dal/context";
-import { listCreatedWallets, listMembers, listPendingInvitations } from "@/server/dal/members";
+import { isCurrentUserBootstrapOwner, listCreatedWallets, listMembers, listPendingInvitations } from "@/server/dal/members";
 
 export const metadata: Metadata = { title: "Configurações" };
 
@@ -18,10 +19,11 @@ const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZo
 async function MembersSection() {
   const ctx = await requireWalletContext();
   const isOwner = ctx.role === "owner";
-  const [members, invitations, createdWallets] = await Promise.all([
+  const [members, invitations, createdWallets, isBootstrapOwner] = await Promise.all([
     listMembers(ctx),
     isOwner ? listPendingInvitations(ctx) : Promise.resolve([]),
     isOwner ? listCreatedWallets(ctx) : Promise.resolve([]),
+    isOwner ? isCurrentUserBootstrapOwner(ctx, getEnv().BOOTSTRAP_OWNER_EMAIL) : Promise.resolve(false),
   ]);
 
   return (
@@ -86,7 +88,7 @@ async function MembersSection() {
               finanças deles sem ver ou misturar com a sua. Você não entra nela: quem aceitar o convite vira o dono.
             </p>
           </div>
-          <CreateLinkedWalletForm />
+          {isBootstrapOwner ? <CreateLinkedWalletForm /> : null}
           {createdWallets.length > 0 ? (
             <ul className="divide-y divide-border">
               {createdWallets.map((w) => (
