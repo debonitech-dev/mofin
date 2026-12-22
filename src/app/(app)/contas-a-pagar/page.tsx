@@ -246,27 +246,25 @@ function BillList({ bills }: { bills: Row[] }) {
                     </Badge>
                   ) : null}
                 </div>
+                <p className="min-w-0 text-xs text-muted-foreground">
+                  Vence em {formatIsoDate(bill.dueDate)}
+                  {bill.categoryName ? ` · ${bill.categoryName}` : ''}
+                </p>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="min-w-0 text-xs text-muted-foreground">
-                    Vence em {formatIsoDate(bill.dueDate)}
-                    {bill.categoryName ? ` · ${bill.categoryName}` : ''}
+                  <p
+                    className={`font-mono text-sm font-semibold ${
+                      bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
+                    }`}
+                  >
+                    {formatBRL(bill.amountCents)}
                   </p>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <p
-                      className={`font-mono text-sm font-semibold ${
-                        bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
-                      }`}
-                    >
-                      {formatBRL(bill.amountCents)}
-                    </p>
-                    {bill.billId ? (
-                      <BillActions
-                        billId={bill.billId}
-                        amountCents={bill.amountCents}
-                        isDebtInstallment={bill.debtId !== null}
-                      />
-                    ) : null}
-                  </div>
+                  {bill.billId ? (
+                    <BillActions
+                      billId={bill.billId}
+                      amountCents={bill.amountCents}
+                      isDebtInstallment={bill.debtId !== null}
+                    />
+                  ) : null}
                 </div>
               </CardContent>
             </Card>
