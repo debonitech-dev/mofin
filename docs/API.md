@@ -9,7 +9,7 @@ Esta é a única API externa do app. Ela é consumida por servidor-a-servidor (o
 
 Nos exemplos, `$FIN_API_KEY` é um placeholder. Nunca use uma chave real em documentação, chat ou log.
 
-Para o padrão de relatórios periódicos (diário/semanal/mensal) que o assistente envia ao usuário a partir desta API, ver [docs/RELATORIOS-ASSISTENTE.md](./RELATORIOS-ASSISTENTE.md).
+Para o padrão de relatórios periódicos (diário/semanal/mensal) que o assistente envia ao usuário a partir desta API, ver [/api/relatorios-assistente](/api/relatorios-assistente) (página pública, sem login).
 
 ```bash
 export FIN_API_KEY="<sua-chave>"   # valor fictício no exemplo
