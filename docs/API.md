@@ -621,6 +621,7 @@ Resposta `200`:
       "monthly_amount": { "amount_cents": 80000, "amount": "800.00" },
       "target_date": null,
       "due_day": 10,
+      "first_due_date": null,
       "boost_months": [],
       "boost_amount": null,
       "amortization_mode": "reduce_term",
@@ -637,7 +638,8 @@ Resposta `200`:
 
 - `status`: `active` ou `paid_off` (vira `paid_off` sozinho quando o saldo zera).
 - `target_date` só é preenchido no modo "por prazo" — no modo "por parcela fixa" fica `null` e `projected_payoff_date` é só uma projeção simulando o plano mês a mês (considerando os meses reforçados).
-- `next_installment`: a parcela pendente gerada em `/api/v1/bills`. `null` quando a dívida está quitada.
+- `next_installment`: a parcela pendente gerada em `/api/v1/bills` — ou, enquanto `first_due_date` ainda não chegou e nada foi pago, a data/valor previstos daquela primeira parcela, mesmo sem existir conta a pagar de verdade ainda (ver `first_due_date` abaixo). `null` quando a dívida está quitada.
+- `first_due_date`: `null` por padrão (primeira parcela no próximo `due_day`, comportamento de sempre). Preenchido quando a dívida tem início no futuro — ver `POST /api/v1/dividas`.
 - `amortization_mode`: hoje só `reduce_term` (pagar a mais abate a última parcela e encurta o prazo sozinho; `reduce_installment` existe no enum mas ainda não é oferecido).
 
 ### POST /api/v1/dividas
@@ -656,6 +658,7 @@ Escopo: `debts:write`. Cria a dívida, uma categoria de despesa dedicada a ela (
 | `boost_months` | não | Array de meses (1–12) com parcela reforçada, ex.: `[12]` para o 13º salário |
 | `boost_amount` ou `boost_amount_cents` | obrigatório se `boost_months` não for vazio | Valor da parcela nesses meses |
 | `account_id` | não | UUID da conta sugerida ao pagar a parcela |
+| `first_due_date` | não | Dívida com início no futuro — ver abaixo |
 
 ```bash
 curl -s -X POST https://<app>.vercel.app/api/v1/dividas \
@@ -679,13 +682,34 @@ Erro de plano (nenhum ou os dois informados):
 { "error": { "code": "invalid_request", "message": "target_date: Informe exatamente um entre target_date e monthly_amount(_cents)." } }
 ```
 
+**Dívida com início no futuro (`first_due_date`):** por padrão a primeira parcela vence no próximo `due_day`. Quando a dívida só começa a ser paga daqui a alguns meses (ex.: um parcelamento combinado para começar em outra data), informe `first_due_date` (`YYYY-MM-DD`) — o dia precisa bater com `due_day` (aceita o clamp de fim de mês, ex.: `due_day: 30` com `first_due_date: "2027-02-28"`). Regras:
+
+- Nenhuma conta a pagar real nasce em `/api/v1/bills` até `first_due_date` chegar — `next_installment` mostra a data/valor previstos mesmo assim. A conta é criada automaticamente (na próxima leitura da dívida) quando a data chega.
+- `GET /pendencias` e `GET /resumo` (`projected_bills_*`/`combined_pending_bills_*`) só contam as parcelas dessa dívida a partir de `first_due_date` — meses anteriores não somam nada dela.
+- No modo "por prazo" (`target_date`), a parcela mensal é calculada entre `first_due_date` e `target_date`; `first_due_date >= target_date` ⇒ `400 invalid_request`.
+- `first_due_date` no passado ⇒ `400 invalid_date`. Dia que não bate com `due_day` ⇒ `400 invalid_request`.
+- `PATCH /dividas/{id}` permite alterá-lo enquanto nenhum pagamento foi lançado; com pagamento já lançado ⇒ `409 invalid_transition`.
+
+```bash
+curl -s -X POST https://<app>.vercel.app/api/v1/dividas \
+  -H "Authorization: Bearer $FIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Devolução Cassiline",
+    "target": "5300.00",
+    "monthly_amount": "700.00",
+    "due_day": 15,
+    "first_due_date": "2027-07-15"
+  }'
+```
+
 ### GET /api/v1/dividas/{id}
 
 Escopo: `debts:read`. Resposta `200`: `{ "debt": { … } }`. ID inválido/de outra carteira ⇒ `404 not_found`.
 
 ### PATCH /api/v1/dividas/{id}
 
-Escopo: `debts:write`. Edita qualquer campo; todos opcionais. A categoria dedicada não muda. `target_date` e `monthly_amount(_cents)` são mutuamente exclusivos — escolher um explicitamente recalcula o outro lado do plano **a partir do saldo devedor atual** (o que já foi pago nunca muda). `boost_months: []` remove o reforço. A parcela pendente (se houver) é recalculada com o plano novo.
+Escopo: `debts:write`. Edita qualquer campo; todos opcionais. A categoria dedicada não muda. `target_date` e `monthly_amount(_cents)` são mutuamente exclusivos — escolher um explicitamente recalcula o outro lado do plano **a partir do saldo devedor atual** (o que já foi pago nunca muda). `boost_months: []` remove o reforço. A parcela pendente (se houver) é recalculada com o plano novo. `first_due_date` só pode ser alterado enquanto nenhum pagamento foi lançado (ver acima) — depois do primeiro pagamento, `409 invalid_transition`.
 
 ```bash
 curl -s -X PATCH https://<app>.vercel.app/api/v1/dividas/7c1e0000-0000-4000-8000-000000000000 \

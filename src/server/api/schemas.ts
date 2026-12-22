@@ -517,6 +517,8 @@ export const createDebtSchema = z
     boost_amount: z.string().trim().min(1).max(32).optional(),
     boost_amount_cents: z.number().int().optional(),
     account_id: z.uuid().optional(),
+    /** Opcional: dívida com início no futuro — dia precisa bater com due_day. */
+    first_due_date: isoDateSchema.optional(),
   })
   .strict()
   .refine((v) => (v.target === undefined) !== (v.target_cents === undefined), {
@@ -548,6 +550,7 @@ export const patchDebtSchema = z
     boost_amount: z.string().trim().min(1).max(32).optional(),
     boost_amount_cents: z.number().int().optional(),
     account_id: z.uuid().nullable().optional(),
+    first_due_date: isoDateSchema.nullable().optional(),
   })
   .strict()
   .refine((v) => !(v.monthly_amount !== undefined && v.monthly_amount_cents !== undefined), {

@@ -159,6 +159,7 @@ export function serializeDebt(d: DebtWithProgress) {
     monthly_amount: money(d.monthlyAmountCents),
     target_date: d.targetDate,
     due_day: d.dueDay,
+    first_due_date: d.firstDueDate,
     boost_months: d.boostMonths ?? [],
     boost_amount: d.boostAmountCents !== null ? money(d.boostAmountCents) : null,
     amortization_mode: d.amortizationMode,

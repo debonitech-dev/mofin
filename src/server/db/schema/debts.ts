@@ -41,6 +41,15 @@ export const debts = pgTable(
     boostAmountCents: integer('boost_amount_cents'),
     /** Dia de vencimento (1-31, clampado ao último dia do mês quando ele é mais curto). */
     dueDay: integer('due_day').notNull(),
+    /**
+     * Opcional: início da dívida no futuro (ex.: parcela só começa a vencer
+     * daqui a meses). O dia precisa bater com `dueDay` (clamp de fim de mês
+     * aceito). Enquanto preenchida e nenhum pagamento foi lançado, a primeira
+     * parcela NÃO é materializada em `bills` até a data chegar — só então
+     * (leitura em `dal/debts.ts`) vira conta a pagar de verdade. `null` =
+     * comportamento padrão (primeira parcela no próximo `dueDay`).
+     */
+    firstDueDate: date('first_due_date', { mode: 'string' }),
     amortizationMode: debtAmortizationMode('amortization_mode').notNull().default('reduce_term'),
     status: debtStatus('status').notNull().default('active'),
     /** Categoria dedicada (despesa, sistema) onde os pagamentos são lançados. */

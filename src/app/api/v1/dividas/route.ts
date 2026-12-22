@@ -2,7 +2,7 @@ import { apiRoute, readJsonBody } from '@/server/api/bearer';
 import { apiError, apiSuccess } from '@/server/api/respond';
 import { MAX_BODY_BYTES, createDebtSchema, resolveAmountCentsValue, zodErrorMessage } from '@/server/api/schemas';
 import { serializeDebt } from '@/server/api/serialize';
-import { createDebt, getDebt, listDebts } from '@/server/dal/debts';
+import { createDebt, DebtFieldError, getDebt, listDebts } from '@/server/dal/debts';
 
 /** GET /api/v1/dividas (escopo debts:read) — lista dívidas ativas com saldo devedor. */
 export const GET = apiRoute('v1.dividas.list', 'debts:read', async (_request, auth) => {
@@ -44,10 +44,14 @@ export const POST = apiRoute('v1.dividas.create', 'debts:write', async (request,
       boostMonths: body.boost_months ?? null,
       boostAmountCents,
       accountId: body.account_id ?? null,
+      firstDueDate: body.first_due_date ?? null,
     });
     const debt = await getDebt(auth.ctx, created.id);
     return apiSuccess({ debt: serializeDebt(debt!) }, 201);
   } catch (error) {
+    if (error instanceof DebtFieldError) {
+      return apiError(error.code === 'invalid_transition' ? 409 : 400, error.code, error.message);
+    }
     if (error instanceof Error) return apiError(422, 'invalid_debt', error.message);
     throw error;
   }

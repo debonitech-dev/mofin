@@ -20,6 +20,21 @@ import type { WalletContext } from './context';
 export type Debt = typeof debts.$inferSelect;
 export type DebtAmortizationMode = Debt['amortizationMode'];
 
+/**
+ * Erro de validação de campo específico de dívida, com o código HTTP que a
+ * rota deve usar — distingue de `Error` genérico (hoje mapeado para
+ * `422 invalid_debt`) para `first_due_date` poder responder
+ * `400 invalid_request`/`400 invalid_date`/`409 invalid_transition`.
+ */
+export class DebtFieldError extends Error {
+  constructor(
+    public readonly code: 'invalid_request' | 'invalid_date' | 'invalid_transition',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export interface DebtWithProgress extends Debt {
   categoryName: string;
   /** Soma dos lançamentos de despesa (menos receita) na categoria da dívida. */
@@ -29,6 +44,13 @@ export interface DebtWithProgress extends Debt {
   /** Parcela pendente atual (null = dívida quitada ou sem conta gerada ainda). */
   nextDueDate: string | null;
   nextAmountCents: number | null;
+  /**
+   * `false` quando `nextDueDate` vem só de `first_due_date` no futuro, sem
+   * conta a pagar real ainda gerada (regra 3/4) — usado por
+   * `listProjectedInstallments` para saber se o primeiro item do
+   * cronograma já está em `bills` (pula) ou ainda precisa ser projetado.
+   */
+  nextInstallmentMaterialized: boolean;
   /** Projeção simulando o plano mês a mês a partir da parcela pendente. */
   projectedPayoffDate: string | null;
   remainingInstallments: number | null;
@@ -45,6 +67,8 @@ export interface NewDebtInput {
   boostAmountCents?: number | null;
   dueDay: number;
   accountId?: string | null;
+  /** Opcional: dívida com início no futuro (ver `DebtFieldError` para as regras de validação). */
+  firstDueDate?: string | null;
 }
 
 export interface DebtPatch {
@@ -56,6 +80,8 @@ export interface DebtPatch {
   boostAmountCents?: number | null;
   dueDay?: number;
   accountId?: string | null;
+  /** Só pode ser alterado enquanto nenhum pagamento foi lançado (ver `DebtFieldError`). */
+  firstDueDate?: string | null;
 }
 
 function validateName(name: string): string {
@@ -81,24 +107,27 @@ function validateBoost(input: {
   return { boostMonths: null, boostAmountCents: null };
 }
 
-function monthsUntil(targetDate: string): number {
-  const months = differenceInCalendarMonths(parseISO(targetDate), todayInTz());
+function monthsUntil(targetDate: string, anchor: string): number {
+  const months = differenceInCalendarMonths(parseISO(targetDate), parseISO(anchor));
   return Math.max(1, months);
 }
 
-/** Parcela fixa necessária para zerar `remainingCents` até `targetDate` (modo "por prazo"). */
-function monthlyContributionFor(remainingCents: number, targetDate: string): number {
-  return Math.max(1, Math.ceil(remainingCents / monthsUntil(targetDate)));
+/** Parcela fixa necessária para zerar `remainingCents` entre `anchor` (hoje ou `first_due_date`) e `targetDate` (modo "por prazo"). */
+function monthlyContributionFor(remainingCents: number, targetDate: string, anchor: string): number {
+  return Math.max(1, Math.ceil(remainingCents / monthsUntil(targetDate, anchor)));
 }
 
 /**
  * Resolve o plano (prazo OU valor mensal, nunca os dois) a partir do saldo
  * ainda em aberto. Usada tanto na criação (`remainingCents = totalAmountCents`)
- * quanto na edição (`remainingCents = total − pago`).
+ * quanto na edição (`remainingCents = total − pago`). `anchor` é hoje, exceto
+ * quando a dívida tem `first_due_date` no futuro (regra 7: a parcela mensal
+ * do modo "por prazo" é calculada entre `first_due_date` e `target_date`).
  */
 function resolvePlan(
   plan: { targetDate?: string | null; monthlyAmountCents?: number | null },
   remainingCents: number,
+  anchor: string,
 ): { targetDate: string | null; monthlyAmountCents: number } {
   const hasTargetDate = plan.targetDate !== undefined && plan.targetDate !== null;
   const hasMonthly = plan.monthlyAmountCents !== undefined && plan.monthlyAmountCents !== null;
@@ -112,9 +141,37 @@ function resolvePlan(
     return { targetDate: null, monthlyAmountCents: plan.monthlyAmountCents! };
   }
   if (hasTargetDate) {
-    return { targetDate: plan.targetDate!, monthlyAmountCents: monthlyContributionFor(remainingCents, plan.targetDate!) };
+    if (anchor >= plan.targetDate!) {
+      throw new DebtFieldError('invalid_request', 'target_date precisa ser depois de first_due_date.');
+    }
+    return {
+      targetDate: plan.targetDate!,
+      monthlyAmountCents: monthlyContributionFor(remainingCents, plan.targetDate!, anchor),
+    };
   }
   throw new Error('Escolha um prazo ou uma parcela mensal fixa.');
+}
+
+/**
+ * Valida `first_due_date` (regra 2): dia precisa bater com `dueDay` (aceita
+ * clamp de fim de mês) e a data não pode estar no passado. `null`/`undefined`
+ * é válido (comportamento padrão). Lança `DebtFieldError` com o código certo
+ * para a rota mapear em `400 invalid_request`/`400 invalid_date`.
+ */
+function validateFirstDueDate(firstDueDate: string | null | undefined, dueDay: number): string | null {
+  if (firstDueDate === undefined || firstDueDate === null) return null;
+  const todayIsoValue = format(todayInTz(), 'yyyy-MM-dd');
+  if (firstDueDate < todayIsoValue) {
+    throw new DebtFieldError('invalid_date', 'first_due_date não pode estar no passado.');
+  }
+  const expected = dueDateInMonth(parseISO(firstDueDate), dueDay);
+  if (expected !== firstDueDate) {
+    throw new DebtFieldError(
+      'invalid_request',
+      `first_due_date (dia ${Number(firstDueDate.slice(8, 10))}) não bate com due_day (${dueDay}).`,
+    );
+  }
+  return firstDueDate;
 }
 
 // ---------------------------------------------------------------------------
@@ -346,8 +403,11 @@ function withProgress(
 ): DebtWithProgress {
   const remainingCents = Math.max(0, debt.totalAmountCents - paidAmountCents);
   const ratio = debt.totalAmountCents > 0 ? (paidAmountCents / debt.totalAmountCents) * 100 : 0;
-  const projection =
-    remainingCents > 0 && pendingBill ? projectPayoff(debt, remainingCents, pendingBill.dueDate) : null;
+  // Sem bill ainda (dívida com início futuro, regra 3), mas nenhum pagamento
+  // lançado: `next_installment`/projeção usam `first_due_date` (regra 5) —
+  // a parcela segue existindo "no papel", só não é uma conta a pagar real.
+  const nextDue = pendingBill ?? (paidAmountCents === 0 && debt.firstDueDate ? { dueDate: debt.firstDueDate, amountCents: installmentAmountFor(debt, debt.firstDueDate, remainingCents) } : undefined);
+  const projection = remainingCents > 0 && nextDue ? projectPayoff(debt, remainingCents, nextDue.dueDate) : null;
 
   return {
     ...debt,
@@ -355,11 +415,44 @@ function withProgress(
     paidAmountCents,
     remainingCents,
     percentPaid: Math.max(0, Math.min(100, Math.round(ratio))),
-    nextDueDate: pendingBill?.dueDate ?? null,
-    nextAmountCents: pendingBill?.amountCents ?? null,
+    nextDueDate: nextDue?.dueDate ?? null,
+    nextAmountCents: nextDue?.amountCents ?? null,
+    nextInstallmentMaterialized: pendingBill !== undefined,
     projectedPayoffDate: projection?.payoffDate ?? null,
     remainingInstallments: projection?.installmentsRemaining ?? null,
   };
+}
+
+/**
+ * Materializa a primeira parcela de uma dívida com início futuro (regra 3)
+ * quando `first_due_date` chega: cria a `bills` pendente agora, do mesmo
+ * jeito que `createDebt` faria se a data já tivesse chegado na criação.
+ * Idempotente na prática: só roda quando `pendingDebtBills` não encontrou
+ * nenhuma bill pendente para a dívida.
+ */
+async function materializeIfDue(
+  ctx: WalletContext,
+  debt: Debt,
+  paidAmountCents: number,
+): Promise<{ dueDate: string; amountCents: number } | undefined> {
+  if (debt.status !== 'active' || !debt.firstDueDate) return undefined;
+  const remainingCents = Math.max(0, debt.totalAmountCents - paidAmountCents);
+  if (remainingCents <= 0) return undefined;
+  const todayIsoValue = format(todayInTz(), 'yyyy-MM-dd');
+  if (debt.firstDueDate > todayIsoValue) return undefined;
+
+  const amountCents = installmentAmountFor(debt, debt.firstDueDate, remainingCents);
+  await ctx.db.insert(bills).values({
+    walletId: ctx.walletId,
+    createdByUserId: ctx.userId,
+    description: `Parcela: ${debt.name}`,
+    amountCents,
+    dueDate: debt.firstDueDate,
+    categoryId: debt.categoryId,
+    accountId: debt.accountId,
+    debtId: debt.id,
+  });
+  return { dueDate: debt.firstDueDate, amountCents };
 }
 
 export async function listDebts(ctx: WalletContext, options: { includeArchived?: boolean } = {}): Promise<DebtWithProgress[]> {
@@ -379,6 +472,14 @@ export async function listDebts(ctx: WalletContext, options: { includeArchived?:
     sumPaidByCategory(ctx, rows.map((r) => r.debt.categoryId)),
     pendingDebtBills(ctx, rows.map((r) => r.debt.id)),
   ]);
+
+  await Promise.all(
+    rows.map(async (r) => {
+      if (pending.has(r.debt.id)) return;
+      const materialized = await materializeIfDue(ctx, r.debt, paid.get(r.debt.categoryId) ?? 0);
+      if (materialized) pending.set(r.debt.id, materialized);
+    }),
+  );
 
   return rows.map((r) => withProgress(r.debt, r.categoryName, paid.get(r.debt.categoryId) ?? 0, pending.get(r.debt.id)));
 }
@@ -409,9 +510,12 @@ export async function listProjectedInstallments(ctx: WalletContext, options: { d
     if (debt.status !== 'active' || debt.nextDueDate === null || debt.remainingCents <= 0) continue;
 
     const schedule = simulateInstallments(debt, debt.remainingCents, debt.nextDueDate, 25);
-    // schedule[0] é a parcela pendente, já materializada em `bills` — só as
-    // seguintes são "projetadas" (ainda não existem como linha no banco).
-    for (const installment of schedule.slice(1)) {
+    // schedule[0] normalmente já é a parcela pendente, materializada em
+    // `bills` — só as seguintes são "projetadas". Exceção: dívida com
+    // `first_due_date` no futuro ainda não materializada (regra 3/4) — aí
+    // schedule[0] também é só projeção, nenhuma bill real existe ainda.
+    const unmaterialized = debt.nextInstallmentMaterialized ? schedule.slice(1) : schedule;
+    for (const installment of unmaterialized) {
       if (options.dueUntil !== undefined && installment.dueDate > options.dueUntil) break;
       out.push({
         debtId: debt.id,
@@ -440,7 +544,11 @@ export async function getDebt(ctx: WalletContext, debtId: string): Promise<DebtW
     sumPaidByCategory(ctx, [row.debt.categoryId]),
     pendingDebtBills(ctx, [row.debt.id]),
   ]);
-  return withProgress(row.debt, row.categoryName, paid.get(row.debt.categoryId) ?? 0, pending.get(row.debt.id));
+  let pendingBill = pending.get(row.debt.id);
+  if (!pendingBill) {
+    pendingBill = await materializeIfDue(ctx, row.debt, paid.get(row.debt.categoryId) ?? 0);
+  }
+  return withProgress(row.debt, row.categoryName, paid.get(row.debt.categoryId) ?? 0, pendingBill);
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +564,13 @@ export async function createDebt(ctx: WalletContext, input: NewDebtInput): Promi
   }
   const name = validateName(input.name);
   const { boostMonths, boostAmountCents } = validateBoost(input);
-  const { targetDate, monthlyAmountCents } = resolvePlan(input, input.totalAmountCents);
+  const firstDueDate = validateFirstDueDate(input.firstDueDate, input.dueDay);
+  const todayIsoValue = format(todayInTz(), 'yyyy-MM-dd');
+  const { targetDate, monthlyAmountCents } = resolvePlan(
+    input,
+    input.totalAmountCents,
+    firstDueDate ?? todayIsoValue,
+  );
 
   return ctx.db.transaction(async (tx) => {
     const txCtx: WalletContext = { ...ctx, db: tx };
@@ -475,22 +589,30 @@ export async function createDebt(ctx: WalletContext, input: NewDebtInput): Promi
         dueDay: input.dueDay,
         categoryId,
         accountId: input.accountId ?? null,
+        firstDueDate,
       })
       .returning();
     if (!row) throw new Error('Falha ao criar a dívida.');
 
-    const dueDate = firstDebtDueDate(row.dueDay);
-    const amountCents = installmentAmountFor(row, dueDate, row.totalAmountCents);
-    await tx.insert(bills).values({
-      walletId: ctx.walletId,
-      createdByUserId: ctx.userId,
-      description: `Parcela: ${name}`,
-      amountCents,
-      dueDate,
-      categoryId,
-      accountId: row.accountId,
-      debtId: row.id,
-    });
+    // Sem `first_due_date` (ou já chegado): materializa a primeira parcela
+    // normalmente. Com início no futuro, nenhuma bill real nasce agora — ela
+    // só é criada quando a data chegar (regra 3), via `materializeIfDue` nas
+    // leituras (`listDebts`/`getDebt`).
+    const dueDate = firstDueDate ?? firstDebtDueDate(row.dueDay);
+    const materializeNow = firstDueDate === null || firstDueDate <= todayIsoValue;
+    if (materializeNow) {
+      const amountCents = installmentAmountFor(row, dueDate, row.totalAmountCents);
+      await tx.insert(bills).values({
+        walletId: ctx.walletId,
+        createdByUserId: ctx.userId,
+        description: `Parcela: ${name}`,
+        amountCents,
+        dueDate,
+        categoryId,
+        accountId: row.accountId,
+        debtId: row.id,
+      });
+    }
 
     return row;
   });
@@ -512,11 +634,21 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
     if (!current) throw new Error('Dívida não encontrada.');
 
     const paidBefore = await sumPaidByCategory(txCtx, [current.categoryId]);
-    const remaining = Math.max(0, current.totalAmountCents - (paidBefore.get(current.categoryId) ?? 0));
+    const paidAmountCents = paidBefore.get(current.categoryId) ?? 0;
+    const remaining = Math.max(0, current.totalAmountCents - paidAmountCents);
+
+    // Regra 8: só pode mudar `first_due_date` enquanto nenhum pagamento foi lançado.
+    if (patch.firstDueDate !== undefined && paidAmountCents > 0) {
+      throw new DebtFieldError('invalid_transition', 'first_due_date não pode ser alterado após o primeiro pagamento.');
+    }
+    const dueDayForValidation = patch.dueDay ?? current.dueDay;
+    const firstDueDate =
+      patch.firstDueDate !== undefined ? validateFirstDueDate(patch.firstDueDate, dueDayForValidation) : current.firstDueDate;
 
     const planTouched = patch.targetDate !== undefined || patch.monthlyAmountCents !== undefined;
+    const todayIsoValue = format(todayInTz(), 'yyyy-MM-dd');
     const { targetDate, monthlyAmountCents } = planTouched
-      ? resolvePlan(patch, remaining)
+      ? resolvePlan(patch, remaining, firstDueDate ?? todayIsoValue)
       : { targetDate: current.targetDate, monthlyAmountCents: current.monthlyAmountCents };
 
     const { boostMonths, boostAmountCents } = validateBoost({
@@ -530,6 +662,7 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
       dueDay: patch.dueDay ?? current.dueDay,
       boostMonths,
       boostAmountCents,
+      firstDueDate,
     };
     if (patch.name !== undefined) values.name = validateName(patch.name);
     if (patch.accountId !== undefined) values.accountId = patch.accountId;
@@ -538,17 +671,21 @@ export async function updateDebt(ctx: WalletContext, debtId: string, patch: Debt
     if (!row) throw new Error('Dívida não encontrada.');
 
     // Recalcula a parcela pendente (se houver) com o plano novo — o valor pago
-    // nunca muda, só o que falta vencer.
+    // nunca muda, só o que falta vencer. Sem pagamento algum (verificado acima),
+    // uma bill pendente aqui só pode ser a primeira parcela — por isso é seguro
+    // reposicioná-la para o novo `first_due_date` também.
     const [pendingBill] = await tx
       .select({ id: bills.id, dueDate: bills.dueDate })
       .from(bills)
       .where(and(eq(bills.walletId, ctx.walletId), eq(bills.debtId, debtId), eq(bills.status, 'pending')))
       .limit(1);
     if (pendingBill) {
-      // Reposiciona só o DIA do vencimento pendente dentro do mesmo mês
-      // (nunca pula um mês) quando o dia do vencimento mudou.
       const adjustedDueDate =
-        patch.dueDay !== undefined ? dueDateInMonth(parseISO(pendingBill.dueDate), row.dueDay) : pendingBill.dueDate;
+        patch.firstDueDate !== undefined && firstDueDate
+          ? firstDueDate
+          : patch.dueDay !== undefined
+            ? dueDateInMonth(parseISO(pendingBill.dueDate), row.dueDay)
+            : pendingBill.dueDate;
       const amountCents = installmentAmountFor(row, adjustedDueDate, remaining);
       // accountId sempre sincronizado com o da dívida — a parcela pendente
       // nunca fica com uma cópia desatualizada de quando foi gerada.

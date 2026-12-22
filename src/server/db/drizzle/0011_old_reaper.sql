@@ -1,0 +1,1 @@
+ALTER TABLE "debts" ADD COLUMN "first_due_date" date;

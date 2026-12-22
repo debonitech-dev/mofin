@@ -2,7 +2,7 @@ import { apiRoute, readJsonBody } from '@/server/api/bearer';
 import { apiError, apiNotFound, apiSuccess } from '@/server/api/respond';
 import { MAX_BODY_BYTES, idParamSchema, patchDebtSchema, resolveAmountCentsValue, zodErrorMessage } from '@/server/api/schemas';
 import { serializeDebt } from '@/server/api/serialize';
-import { archiveDebt, getDebt, hardDeleteDebt, updateDebt } from '@/server/dal/debts';
+import { archiveDebt, DebtFieldError, getDebt, hardDeleteDebt, updateDebt } from '@/server/dal/debts';
 
 /** GET /api/v1/dividas/{id} (escopo debts:read). */
 export const GET = apiRoute<{ id: string }>('v1.dividas.get', 'debts:read', async (_request, auth, params) => {
@@ -52,11 +52,15 @@ export const PATCH = apiRoute<{ id: string }>('v1.dividas.update', 'debts:write'
       ...(body.boost_months !== undefined ? { boostMonths: body.boost_months.length > 0 ? body.boost_months : null } : {}),
       ...(boostAmountCents !== undefined ? { boostAmountCents } : {}),
       ...(body.account_id !== undefined ? { accountId: body.account_id } : {}),
+      ...(body.first_due_date !== undefined ? { firstDueDate: body.first_due_date } : {}),
     });
     const debt = await getDebt(auth.ctx, idParsed.data.id);
     return apiSuccess({ debt: serializeDebt(debt!) });
   } catch (error) {
     if (error instanceof Error && error.message === 'Dívida não encontrada.') return apiNotFound();
+    if (error instanceof DebtFieldError) {
+      return apiError(error.code === 'invalid_transition' ? 409 : 400, error.code, error.message);
+    }
     if (error instanceof Error) return apiError(422, 'invalid_debt', error.message);
     throw error;
   }

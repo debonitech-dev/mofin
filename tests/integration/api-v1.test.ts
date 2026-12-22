@@ -114,7 +114,10 @@ beforeAll(async () => {
   ).plaintext;
   memberReadOnlyKey = (await createApiKey(memberCtx, { name: 'Assistente Bia', scopes: ['transactions:read'] })).plaintext;
   w2Key = (
-    await createApiKey(w2Ctx, { name: 'W2', scopes: ['transactions:write', 'transactions:read', 'bills:write', 'bills:read'] })
+    await createApiKey(w2Ctx, {
+      name: 'W2',
+      scopes: ['transactions:write', 'transactions:read', 'bills:write', 'bills:read', 'debts:write', 'debts:read', 'reports:read'],
+    })
   ).plaintext;
 }, 60_000);
 
@@ -1259,5 +1262,149 @@ describe('Correções do módulo de dívidas (categoria, force delete de meta ar
     expect(body.projected_bills_cents).toBeGreaterThanOrEqual(80000);
     expect(body.projected_bills_count).toBeGreaterThanOrEqual(1);
     expect(body.combined_pending_bills_cents).toBe(body.pending_bills_cents + body.projected_bills_cents);
+  });
+});
+
+describe('Dívida com início futuro (first_due_date)', () => {
+  function futureDay15(monthsAhead: number): string {
+    const day15 = `${todayIso().slice(0, 7)}-15`;
+    return addToIsoDate(day15, { months: monthsAhead });
+  }
+
+  it('cria com first_due_date no futuro: nenhuma bill real nasce, next_installment reflete a data futura, e pendências/resumo só contam a partir dela', async () => {
+    const firstDueDate = futureDay15(3);
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: w2Key,
+          body: { name: 'Ar condicionado Iure', target: '1409.00', monthly_amount: '352.25', due_day: 15, first_due_date: firstDueDate },
+        }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+    expect(created.debt.first_due_date).toBe(firstDueDate);
+    expect(created.debt.next_installment).toMatchObject({ due_date: firstDueDate, amount_cents: 35225 });
+
+    // Nenhuma bill real desta dívida existe ainda.
+    const pendingBills = await (await billsRoute.GET(req('/bills?status=pending&limit=100', { key: w2Key }), noParams)).json();
+    expect(pendingBills.data.some((b: { description: string }) => b.description.includes('Ar condicionado Iure'))).toBe(false);
+
+    // /pendencias projeta a partir de first_due_date (nunca antes).
+    const pending = await (await pendencias.GET(req('/pendencias?status=pending&limit=100', { key: w2Key }), noParams)).json();
+    const projected = pending.data.filter((p: { debt_id?: string }) => p.debt_id === id);
+    expect(projected.length).toBeGreaterThan(0);
+    expect(projected.every((p: { due_date: string; projected: boolean }) => p.due_date >= firstDueDate && p.projected === true)).toBe(true);
+
+    // /resumo do mês ANTERIOR ao início não soma nada dessa dívida.
+    const monthBefore = addToIsoDate(firstDueDate, { months: -1 }).slice(0, 7) + '-01';
+    const resBefore = await resumo.GET(
+      req(`/resumo?from=${monthBefore}&to=${monthEndIso(monthBefore)}`, { key: w2Key }),
+      noParams,
+    );
+    const bodyBefore = await resBefore.json();
+    expect(bodyBefore.projected_bills_cents).toBe(0);
+
+    // /resumo do mês de first_due_date inclui a parcela.
+    const resAt = await resumo.GET(
+      req(`/resumo?from=${firstDueDate.slice(0, 7)}-01&to=${monthEndIso(firstDueDate)}`, { key: w2Key }),
+      noParams,
+    );
+    const bodyAt = await resAt.json();
+    expect(bodyAt.projected_bills_cents).toBeGreaterThanOrEqual(35225);
+  });
+
+  it('first_due_date com dia diferente do due_day ⇒ 400 invalid_request', async () => {
+    const wrongDay = futureDay15(2).replace(/-15$/, '-10');
+    const res = await dividasRoute.POST(
+      req('/dividas', {
+        method: 'POST',
+        key: w2Key,
+        body: { name: 'Dia errado', target: '100.00', monthly_amount: '50.00', due_day: 15, first_due_date: wrongDay },
+      }),
+      noParams,
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('invalid_request');
+  });
+
+  it('first_due_date no passado ⇒ 400 invalid_date', async () => {
+    const past = addToIsoDate(todayIso(), { days: -10 });
+    const res = await dividasRoute.POST(
+      req('/dividas', {
+        method: 'POST',
+        key: w2Key,
+        body: { name: 'Data passada', target: '100.00', monthly_amount: '50.00', due_day: Number(past.slice(8, 10)), first_due_date: past },
+      }),
+      noParams,
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('invalid_date');
+  });
+
+  it('modo por prazo com first_due_date >= target_date ⇒ 400; com target_date depois, calcula a parcela entre as duas datas', async () => {
+    const firstDueDate = futureDay15(1);
+
+    const invalid = await dividasRoute.POST(
+      req('/dividas', {
+        method: 'POST',
+        key: w2Key,
+        body: { name: 'Prazo inválido', target: '1000.00', due_day: 15, first_due_date: firstDueDate, target_date: firstDueDate },
+      }),
+      noParams,
+    );
+    expect(invalid.status).toBe(400);
+
+    const targetDate = futureDay15(5);
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: w2Key,
+          body: { name: 'Devolução Cassiline', target: '5300.00', due_day: 15, first_due_date: firstDueDate, target_date: targetDate },
+        }),
+        noParams,
+      )
+    ).json();
+    // 4 meses entre first_due_date (mês+1) e target_date (mês+5): 5300/4 = 1325.
+    expect(created.debt.monthly_amount).toMatchObject({ amount_cents: 132500 });
+  });
+
+  it('PATCH altera first_due_date enquanto nenhum pagamento foi lançado; depois de pagar, recusa com 409', async () => {
+    const firstDueDate = futureDay15(2);
+    const created = await (
+      await dividasRoute.POST(
+        req('/dividas', {
+          method: 'POST',
+          key: w2Key,
+          body: { name: 'Patch início futuro', target: '600.00', monthly_amount: '200.00', due_day: 15, first_due_date: firstDueDate },
+        }),
+        noParams,
+      )
+    ).json();
+    const id = created.debt.id as string;
+
+    const newFirstDueDate = futureDay15(4);
+    const patched = await (
+      await dividaRoute.PATCH(req(`/dividas/${id}`, { method: 'PATCH', key: w2Key, body: { first_due_date: newFirstDueDate } }), {
+        params: Promise.resolve({ id }),
+      })
+    ).json();
+    expect(patched.debt.first_due_date).toBe(newFirstDueDate);
+    expect(patched.debt.next_installment).toMatchObject({ due_date: newFirstDueDate });
+
+    // Sem bill pendente ainda (início no futuro), o pagamento lança direto na
+    // categoria da dívida (fallback de `POST pagamentos` sem parcela gerada).
+    await dividaPagamentosRoute.POST(req(`/dividas/${id}/pagamentos`, { method: 'POST', key: w2Key, body: { amount: '200.00' } }), {
+      params: Promise.resolve({ id }),
+    });
+
+    const afterPayment = await dividaRoute.PATCH(
+      req(`/dividas/${id}`, { method: 'PATCH', key: w2Key, body: { first_due_date: futureDay15(6) } }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(afterPayment.status).toBe(409);
+    expect((await afterPayment.json()).error.code).toBe('invalid_transition');
   });
 });
