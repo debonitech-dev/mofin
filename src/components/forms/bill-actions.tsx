@@ -76,7 +76,7 @@ export function BillActions({
   }
 
   return (
-    <div className="flex shrink-0 gap-1.5">
+    <div className="ml-auto flex shrink-0 gap-1.5">
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <Button
           type="button"
