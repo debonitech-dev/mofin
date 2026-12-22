@@ -3,8 +3,9 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { parseBRL } from '@/lib/money';
-import { createBill, markBillStatus } from '@/server/dal/bills';
+import { createBill, getBill, markBillStatus, updateBill } from '@/server/dal/bills';
 import { requireWalletContext } from '@/server/dal/context';
+import { updateDebt } from '@/server/dal/debts';
 import { createRateLimiter } from '@/server/security/ratelimit';
 
 /**
@@ -95,6 +96,49 @@ export async function markBillPaidAction(
       revalidatePath('/contas-a-pagar');
       return { ok: true };
   }
+}
+
+/**
+ * Edita o valor de uma conta pendente. Se for parcela de dívida (`debtId`),
+ * edita a política mensal da dívida (`updateDebt` com `monthlyAmountCents`)
+ * em vez da bill diretamente — isso já recalcula o prazo/plano a partir do
+ * saldo devedor atual e ajusta esta parcela pendente com o valor novo, no
+ * mesmo caminho usado pela tela de Dívidas. Para uma conta avulsa (sem
+ * dívida), edita só o valor da própria conta.
+ */
+export async function editBillAction(billId: string, amount: string): Promise<{ ok: boolean; message?: string }> {
+  const ctx = await requireWalletContext();
+  const id = z.uuid().safeParse(billId);
+  if (!id.success) return { ok: false, message: 'Conta não encontrada.' };
+
+  const limited = await writeLimiter.limit(`user:${ctx.userId}`);
+  if (!limited.success) return { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' };
+
+  let amountCents: number;
+  try {
+    amountCents = parseBRL(amount);
+  } catch {
+    return { ok: false, message: 'Valor inválido.' };
+  }
+  if (amountCents <= 0) return { ok: false, message: 'O valor precisa ser maior que zero.' };
+
+  try {
+    const bill = await getBill(ctx, id.data, todayIsoSaoPaulo());
+    if (!bill) return { ok: false, message: 'Conta não encontrada.' };
+    if (bill.status !== 'pending') return { ok: false, message: 'Só é possível editar uma conta pendente.' };
+
+    if (bill.debtId) {
+      await updateDebt(ctx, bill.debtId, { monthlyAmountCents: amountCents });
+      revalidatePath('/dividas');
+    } else {
+      await updateBill(ctx, id.data, { amountCents });
+    }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Não foi possível editar a conta.' };
+  }
+
+  revalidatePath('/contas-a-pagar');
+  return { ok: true };
 }
 
 export async function cancelBillAction(billId: string): Promise<{ ok: boolean; message?: string }> {

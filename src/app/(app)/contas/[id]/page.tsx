@@ -75,11 +75,7 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
               <div>
                 <p className="text-xs text-muted-foreground">Limite</p>
                 <p className="font-medium">
-                  {account.creditLimitCents != null ? (
-                    <MoneyValue>{formatBRL(account.creditLimitCents)}</MoneyValue>
-                  ) : (
-                    '—'
-                  )}
+                  {account.creditLimitCents != null ? formatBRL(account.creditLimitCents) : '—'}
                 </p>
               </div>
               <div>
@@ -135,9 +131,8 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
                           : 'text-foreground'
                     }`}
                   >
-                    <MoneyValue>
-                      {`${t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'} ${formatBRL(t.amountCents)}`}
-                    </MoneyValue>
+                    {t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'}{' '}
+                    {formatBRL(t.amountCents)}
                   </span>
                 </Link>
               </li>

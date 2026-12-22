@@ -6,7 +6,6 @@ import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
-import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { diffDays, monthEndIso, todayIso } from '@/server/api/schemas';
 import { listAccounts } from '@/server/dal/accounts';
@@ -29,6 +28,7 @@ interface Row {
   /** Dias até o vencimento (0 = hoje, negativo = vencida). Usado só para o destaque visual. */
   daysUntilDue: number;
   autoPay: boolean;
+  debtId: string | null;
 }
 
 /** Urgência visual de uma conta a vencer (regra: hoje, amanhã, em até 2 dias). Vencidas têm seu próprio destaque. */
@@ -54,6 +54,7 @@ function billToRow(bill: BillView, today: string): Row {
     projected: false,
     daysUntilDue: diffDays(today, bill.dueDate),
     autoPay: bill.autoPay,
+    debtId: bill.debtId,
   };
 }
 
@@ -116,6 +117,7 @@ export default async function ContasAPagarPage({
       projected: true,
       daysUntilDue: diffDays(today, p.dueDate),
       autoPay: false,
+      debtId: null,
     }));
   const sorted = [
     ...monthBills.filter((b) => !overdueIds.has(b.id)).map((b) => billToRow(b, today)),
@@ -144,7 +146,7 @@ export default async function ContasAPagarPage({
         <Card>
           <CardContent className="flex items-center justify-between py-3">
             <p className="text-sm text-muted-foreground">Total pendente no mês</p>
-            <MoneyValue className="font-mono text-base font-semibold">{formatBRL(totalCents)}</MoneyValue>
+            <p className="font-mono text-base font-semibold">{formatBRL(totalCents)}</p>
           </CardContent>
         </Card>
       ) : null}
@@ -233,14 +235,20 @@ function BillList({ bills }: { bills: Row[] }) {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  <MoneyValue
+                  <p
                     className={`font-mono text-sm font-semibold ${
                       bill.isOverdue || urgency ? 'text-destructive' : 'text-foreground'
                     }`}
                   >
                     {formatBRL(bill.amountCents)}
-                  </MoneyValue>
-                  {bill.billId ? <BillActions billId={bill.billId} /> : null}
+                  </p>
+                  {bill.billId ? (
+                    <BillActions
+                      billId={bill.billId}
+                      amountCents={bill.amountCents}
+                      isDebtInstallment={bill.debtId !== null}
+                    />
+                  ) : null}
                 </div>
               </CardContent>
             </Card>
@@ -280,7 +288,7 @@ async function ResolvedBillsSection({
             <span className="min-w-0 break-words text-muted-foreground">{bill.description}</span>
             <div className="flex shrink-0 items-center gap-2">
               <Badge variant="secondary">{STATUS_LABELS[bill.status]}</Badge>
-              <MoneyValue className="font-mono text-xs text-muted-foreground">{formatBRL(bill.amountCents)}</MoneyValue>
+              <span className="font-mono text-xs text-muted-foreground">{formatBRL(bill.amountCents)}</span>
             </div>
           </li>
         ))}

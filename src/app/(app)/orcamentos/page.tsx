@@ -5,7 +5,6 @@ import { EditBudgetDialog } from '@/components/forms/edit-budget-dialog';
 import { NewBudgetDialog } from '@/components/forms/new-budget-dialog';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { Badge } from '@/components/ui/badge';
-import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import {
   budgetHealthLabel,
@@ -76,8 +75,7 @@ export default async function OrcamentosPage() {
                 <p className="truncate font-medium">{row.categoryName}</p>
                 <p className="text-xs text-muted-foreground">
                   {row.month ? `Override de ${row.month.slice(0, 7)}` : 'Padrão (todo mês)'} ·{' '}
-                  <MoneyValue>{formatBRL(row.limitCents)}</MoneyValue> · aviso a partir de{' '}
-                  {row.warnThresholdPct}%
+                  {formatBRL(row.limitCents)} · aviso a partir de {row.warnThresholdPct}%
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -127,8 +125,7 @@ function BudgetStatusCard({ status }: { status: BudgetStatus }) {
         />
       </div>
       <p className="text-xs text-muted-foreground">
-        <MoneyValue>{formatBRL(status.spentCents)}</MoneyValue> de{' '}
-        <MoneyValue>{formatBRL(status.limitCents)}</MoneyValue> ({status.ratioPct}%)
+        {formatBRL(status.spentCents)} de {formatBRL(status.limitCents)} ({status.ratioPct}%)
       </p>
     </li>
   );

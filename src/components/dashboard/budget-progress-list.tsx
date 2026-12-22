@@ -1,4 +1,3 @@
-import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import type { BudgetProgress } from '@/server/dal/reports';
 
@@ -49,8 +48,7 @@ export function BudgetProgressList({ budgets }: { budgets: BudgetProgress[] }) {
               />
             </div>
             <p className="text-xs text-muted-foreground">
-              <MoneyValue>{formatBRL(b.spentCents)}</MoneyValue> de{' '}
-              <MoneyValue>{formatBRL(b.limitCents)}</MoneyValue> ({pctLabel}%)
+              {formatBRL(b.spentCents)} de {formatBRL(b.limitCents)} ({pctLabel}%)
             </p>
           </li>
         );

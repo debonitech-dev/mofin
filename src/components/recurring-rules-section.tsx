@@ -2,7 +2,6 @@ import { EditRecurringRuleDialog } from "@/components/forms/edit-recurring-rule-
 import { NewRecurringRuleDialog } from "@/components/forms/new-recurring-rule-dialog";
 import { ToggleRecurringRuleButton } from "@/components/forms/toggle-recurring-rule-button";
 import { Badge } from "@/components/ui/badge";
-import { MoneyValue } from "@/components/money-value";
 import { formatBRL } from "@/lib/money";
 import { requireWalletContext } from "@/server/dal/context";
 import { listAccounts } from "@/server/dal/accounts";
@@ -114,7 +113,7 @@ function RecurringRuleRow({
           </p>
         </div>
         <div className="shrink-0 text-right">
-          <MoneyValue className={`font-semibold ${signClass}`}>{formatBRL(rule.amountCents)}</MoneyValue>
+          <p className={`font-semibold ${signClass}`}>{formatBRL(rule.amountCents)}</p>
           {!rule.active ? <Badge variant="outline">Inativa</Badge> : null}
         </div>
       </div>

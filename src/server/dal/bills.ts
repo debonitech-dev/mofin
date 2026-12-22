@@ -42,6 +42,8 @@ export interface BillView {
   createdAt: Date;
   recurrenceId: string | null;
   autoPay: boolean;
+  /** Parcela mensal de uma dívida (ver `dal/debts.ts`), se houver. */
+  debtId: string | null;
 }
 
 const billColumns = {
@@ -58,6 +60,7 @@ const billColumns = {
   createdAt: bills.createdAt,
   recurrenceId: bills.recurrenceId,
   autoPay: bills.autoPay,
+  debtId: bills.debtId,
 };
 
 type BillRow = {
@@ -74,6 +77,7 @@ type BillRow = {
   createdAt: Date;
   recurrenceId: string | null;
   autoPay: boolean;
+  debtId: string | null;
 };
 
 function toBillView(r: BillRow, today: string): BillView {
@@ -91,6 +95,7 @@ function toBillView(r: BillRow, today: string): BillView {
     createdAt: r.createdAt,
     recurrenceId: r.recurrenceId,
     autoPay: r.autoPay,
+    debtId: r.debtId,
   };
 }
 

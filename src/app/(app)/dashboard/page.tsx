@@ -113,7 +113,7 @@ export default async function DashboardPage({
             <CardTitle>Contas a pagar no mês</CardTitle>
           </CardHeader>
           <CardContent className="flex items-center justify-between gap-2">
-            <MoneyValue className="font-mono text-xl font-semibold">{formatBRL(billTotals.pendingCents)}</MoneyValue>
+            <p className="font-mono text-xl font-semibold">{formatBRL(billTotals.pendingCents)}</p>
             <p className="text-sm text-muted-foreground">
               {billTotals.pendingCount} pendente{billTotals.pendingCount === 1 ? '' : 's'}
               {billTotals.overdueCount > 0
@@ -187,9 +187,8 @@ export default async function DashboardPage({
                             : 'text-foreground'
                       }`}
                     >
-                      <MoneyValue>
-                        {`${t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'} ${formatBRL(t.amountCents)}`}
-                      </MoneyValue>
+                      {t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'}{' '}
+                      {formatBRL(t.amountCents)}
                     </span>
                   </Link>
                 </li>

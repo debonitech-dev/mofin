@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { RecurringRulesSection } from '@/components/recurring-rules-section';
-import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { listAccounts } from '@/server/dal/accounts';
 import { listCategoriesFlat } from '@/server/dal/categories';
@@ -190,9 +189,8 @@ export default async function LancamentosPage({
                         : 'text-foreground'
                   }`}
                 >
-                  <MoneyValue>
-                    {`${t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'} ${formatBRL(t.amountCents)}`}
-                  </MoneyValue>
+                  {t.type === 'expense' ? '-' : t.type === 'income' ? '+' : '↔'}{' '}
+                  {formatBRL(t.amountCents)}
                 </span>
               </Link>
             </li>
