@@ -78,6 +78,19 @@ export default async function LancamentosPage({
   if (total === 0 && !hasAnyFilter) {
     return (
       <div className="space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold">Lançamentos</h1>
+          <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
+        </div>
+
+        <MonthSelector
+          testId="lancamentos-month-selector"
+          month={month}
+          label={formatMonthLabel(month)}
+          basePath="/lancamentos"
+          buildHref={(m) => `/lancamentos?${buildQuery(sp, { mes: m, pagina: '1' })}`}
+        />
+
         <PagePlaceholder
           icon={ListChecks}
           title="Lançamentos"
