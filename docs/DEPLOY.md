@@ -4,6 +4,16 @@ Este guia coloca o app no ar usando só serviços gratuitos: Vercel Hobby, Neon 
 
 Convenção deste documento: os comandos usam **nomes** de variáveis. Nenhum valor real aparece aqui. Segredos são gerados ou digitados no próprio terminal, nunca colados em chat.
 
+## TL;DR
+
+1. Importe o repositório na Vercel (passo 1) e conecte Neon + Upstash pelo Marketplace (passos 2–3) — ambos no plano gratuito.
+2. Crie o OAuth Client no Google Cloud e a senha de app no Gmail (passos 4–5).
+3. Gere os segredos e cadastre as demais variáveis de ambiente (passos 6–7).
+4. Dê o deploy e rode a migração do banco (passos 8–9).
+5. Faça o primeiro login e convide os demais membros da carteira (passo 10).
+
+Custo esperado para uma carteira familiar: **R$ 0** (Vercel Hobby + Neon Free + Upstash Free).
+
 ## Pré-requisitos
 
 - Conta Google (dona do projeto Google Cloud e do Gmail remetente).

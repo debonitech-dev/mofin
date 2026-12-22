@@ -2,7 +2,11 @@
 
 App de finanças pessoais e familiares, no estilo Mobills. Permite controlar contas, lançamentos, categorias, orçamentos, recorrências e contas a pagar, com importação de extratos CSV e OFX. Uma carteira é compartilhada por uma família, com membros e convites.
 
-Um assistente externo de WhatsApp integra-se ao app pela API v1 (`/api/v1`), com chave de API pessoal por membro. Os detalhes da integração estão em [`docs/API.md`](docs/API.md).
+Um assistente externo de WhatsApp integra-se ao app pela API v1 (`/api/v1`), com chave de API pessoal por membro — veja o [quick start da API](docs/API.md#quick-start).
+
+## Implantar / hospedar
+
+Guia completo (gratuito, passo a passo) em [`docs/DEPLOY.md`](docs/DEPLOY.md): Vercel Hobby + Neon Postgres + Upstash Redis + Google OAuth + Gmail SMTP, sem custo para uma carteira familiar.
 
 ## Stack
 

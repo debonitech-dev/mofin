@@ -15,6 +15,25 @@ Para o padrão de relatórios periódicos (diário/semanal/mensal) que o assiste
 export FIN_API_KEY="<sua-chave>"   # valor fictício no exemplo
 ```
 
+## Quick start
+
+Gere uma chave em `/configuracoes/api` (marque ao menos `transactions:write` e `transactions:read`) e teste em dois passos:
+
+```bash
+# 1. Confirma que a chave é válida
+curl -s https://<app>.vercel.app/api/v1/health \
+  -H "Authorization: Bearer $FIN_API_KEY"
+
+# 2. Lança uma despesa
+curl -s -X POST https://<app>.vercel.app/api/v1/lancamentos \
+  -H "Authorization: Bearer $FIN_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{ "type": "expense", "amount": "45.00", "description": "Almoço", "occurred_on": "2026-12-22", "category": "Restaurantes" }'
+```
+
+Resposta esperada do segundo comando: `201` com o lançamento criado, incluindo `id`, `amount_cents` e a categoria resolvida. A partir daqui, a tabela de **Escopos** abaixo mostra o que cada rota exige, e **Endpoints** traz o contrato completo de cada uma.
+
 ## Convenções
 
 ### Erros
