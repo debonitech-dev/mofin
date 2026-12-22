@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import {
   createBudgetAction,
@@ -75,11 +76,10 @@ export function BudgetForm({
 
       <div className="space-y-1">
         <Label htmlFor="limit">Limite mensal (R$)</Label>
-        <Input
+        <MoneyInput
           id="limit"
           name="limit"
           required
-          inputMode="decimal"
           defaultValue={defaultValues?.limit}
           placeholder="Ex.: 500,00"
         />

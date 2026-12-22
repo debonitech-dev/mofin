@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -199,7 +200,7 @@ function EntryForm({
 
       <div className="space-y-1">
         <Label htmlFor="amount">Valor</Label>
-        <Input
+        <MoneyInput
           id="amount"
           name="amount"
           inputMode="decimal"
@@ -476,7 +477,7 @@ function TransferForm({ accounts }: { accounts: AccountOption[] }) {
 
       <div className="space-y-1">
         <Label htmlFor="transfer-amount">Valor</Label>
-        <Input
+        <MoneyInput
           id="transfer-amount"
           name="amount"
           inputMode="decimal"

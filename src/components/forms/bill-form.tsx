@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import { createBillAction, type BillFormState } from '@/server/actions/bills';
 
@@ -50,7 +51,7 @@ export function BillForm({
 
       <div className="space-y-1">
         <Label htmlFor="amount">Valor</Label>
-        <Input id="amount" name="amount" inputMode="decimal" required placeholder="R$ 0,00" />
+        <MoneyInput id="amount" name="amount" required placeholder="R$ 0,00" />
       </div>
 
       <div className="space-y-1">

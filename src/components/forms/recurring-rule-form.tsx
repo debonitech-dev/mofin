@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import {
   createRecurringRuleAction,
@@ -105,10 +106,9 @@ export function RecurringRuleForm({
 
       <div className="space-y-1">
         <Label htmlFor="amount">Valor</Label>
-        <Input
+        <MoneyInput
           id="amount"
           name="amount"
-          inputMode="decimal"
           required
           placeholder="R$ 0,00"
           defaultValue={defaultValues?.amount}

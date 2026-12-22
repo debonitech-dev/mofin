@@ -13,7 +13,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import { cancelBillAction, editBillAction, markBillPaidAction } from '@/server/actions/bills';
 
@@ -95,11 +95,11 @@ export function BillActions({
           <form onSubmit={onEditSubmit} className="space-y-3">
             <div className="space-y-1">
               <Label htmlFor="edit-bill-amount">Valor</Label>
-              <Input
+              <MoneyInput
                 id="edit-bill-amount"
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                name="amount"
+                defaultValue={amount}
+                onValueChange={setAmount}
                 required
                 autoFocus
               />

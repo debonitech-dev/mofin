@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { MoneyInput } from '@/components/ui/money-input';
 import { Label } from '@/components/ui/label';
 import { formatBRL } from '@/lib/money';
 import {
@@ -97,10 +98,9 @@ export function AccountForm({
         <>
           <div className="space-y-1">
             <Label htmlFor="creditLimit">Limite do cartão (opcional)</Label>
-            <Input
+            <MoneyInput
               id="creditLimit"
               name="creditLimit"
-              inputMode="decimal"
               placeholder="R$ 0,00"
               defaultValue={
                 defaultValues?.creditLimitCents != null
@@ -141,10 +141,9 @@ export function AccountForm({
       {isEdit ? null : (
         <div className="space-y-1">
           <Label htmlFor="initialBalance">Saldo inicial</Label>
-          <Input
+          <MoneyInput
             id="initialBalance"
             name="initialBalance"
-            inputMode="decimal"
             placeholder="R$ 0,00"
           />
         </div>

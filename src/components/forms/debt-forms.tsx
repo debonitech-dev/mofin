@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MoneyInput } from "@/components/ui/money-input";
 import { archiveDebtAction, createDebtAction, updateDebtAction, type DebtFormState } from "@/server/actions/debts";
 
 const inputClass =
@@ -102,7 +103,7 @@ function PlanFields({
           <label htmlFor={`${idPrefix}-monthly-amount`} className="block text-xs text-muted-foreground">
             Parcela mensal
           </label>
-          <input
+          <MoneyInput
             id={`${idPrefix}-monthly-amount`}
             name="monthlyAmount"
             required
@@ -156,7 +157,7 @@ function BoostFields({
           <label htmlFor={`${idPrefix}-boost-amount`} className="block text-xs text-muted-foreground">
             Valor da parcela reforçada
           </label>
-          <input
+          <MoneyInput
             id={`${idPrefix}-boost-amount`}
             name="boostAmount"
             required
@@ -186,7 +187,7 @@ export function NewDebtForm() {
         <label htmlFor="debt-total" className="block text-sm font-medium">
           Valor total da dívida
         </label>
-        <input id="debt-total" name="totalAmount" required placeholder="R$ 0,00" className={inputClass} />
+        <MoneyInput id="debt-total" name="totalAmount" required placeholder="R$ 0,00" className={inputClass} />
       </div>
       <PlanFields idPrefix="debt-new" defaultMode="date" />
       <div>

@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { MoneyInput } from "@/components/ui/money-input";
 import { archiveGoalAction, createGoalAction, updateGoalAction, type GoalFormState } from "@/server/actions/goals";
 
 const inputClass =
@@ -97,7 +98,7 @@ function PlanFields({
           <label htmlFor={`${idPrefix}-monthly-amount`} className="block text-xs text-muted-foreground">
             Aporte mensal
           </label>
-          <input
+          <MoneyInput
             id={`${idPrefix}-monthly-amount`}
             name="monthlyAmount"
             required
@@ -143,7 +144,7 @@ export function NewGoalForm() {
         <label htmlFor="goal-target" className="block text-sm font-medium">
           Valor-alvo
         </label>
-        <input id="goal-target" name="target" required placeholder="R$ 0,00" className={inputClass} />
+        <MoneyInput id="goal-target" name="target" required placeholder="R$ 0,00" className={inputClass} />
       </div>
       <PlanFields idPrefix="goal-new" defaultMode="none" />
       <p className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
@@ -202,7 +203,7 @@ export function EditGoalForm({
         <label htmlFor={`edit-target-${goal.id}`} className="block text-xs font-medium text-muted-foreground">
           Valor-alvo
         </label>
-        <input
+        <MoneyInput
           id={`edit-target-${goal.id}`}
           name="target"
           required
