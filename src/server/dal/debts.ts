@@ -245,9 +245,15 @@ async function createDebtCategory(ctx: WalletContext, debtName: string): Promise
 
   // Dívida/meta anterior com o mesmo nome foi excluída (force=true) ou
   // arquivada: reaproveita a categoria em vez de nascer numerada "(2)", "(3)".
-  const reusable = await findReusableArchivedCategory(ctx, normalizeCategoryName(debtName));
+  const normalizedName = normalizeCategoryName(debtName);
+  const reusable = await findReusableArchivedCategory(ctx, normalizedName);
   if (reusable) {
-    await ctx.db.update(categories).set({ archivedAt: null, parentId }).where(eq(categories.id, reusable));
+    // O nome exibido vira o da dívida atual — a categoria antiga pode ter
+    // ficado com um nome digitado errado (ex.: espaço duplo) na época.
+    await ctx.db
+      .update(categories)
+      .set({ archivedAt: null, parentId, name: debtName, nameNormalized: normalizedName })
+      .where(eq(categories.id, reusable));
     return reusable;
   }
 

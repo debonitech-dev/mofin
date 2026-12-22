@@ -60,6 +60,7 @@ export default async function ContasAPagarPage({
     .filter((b) => !overdueIds.has(b.id))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const sortedOverdue = [...overdue].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const totalCents = sorted.reduce((sum, b) => sum + b.amountCents, 0) + sortedOverdue.reduce((sum, b) => sum + b.amountCents, 0);
 
   return (
     <div className="space-y-4">
@@ -74,6 +75,15 @@ export default async function ContasAPagarPage({
         label={formatMonthLabel(month)}
         basePath="/contas-a-pagar"
       />
+
+      {sorted.length > 0 || sortedOverdue.length > 0 ? (
+        <Card>
+          <CardContent className="flex items-center justify-between py-3">
+            <p className="text-sm text-muted-foreground">Total pendente no mês</p>
+            <p className="font-mono text-base font-semibold">{formatBRL(totalCents)}</p>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {sortedOverdue.length > 0 ? (
         <div className="space-y-2">

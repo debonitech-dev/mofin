@@ -51,7 +51,7 @@ export default async function DashboardPage({
       getCategoryBreakdown(ctx, month),
       getMonthlyIncomeExpense(ctx, { reference: month }),
       getBudgetProgress(ctx, month),
-      listTransactions(ctx, { limit: RECENT_LIMIT }),
+      listTransactions(ctx, { limit: RECENT_LIMIT, from: `${month}-01`, to: monthEndIso(`${month}-01`) }),
       getBillTotals(ctx, { from: `${month}-01`, to: monthEndIso(`${month}-01`), today: todayIso() }),
     ]);
 
@@ -152,11 +152,11 @@ export default async function DashboardPage({
 
       <Card>
         <CardHeader>
-          <CardTitle>Últimos lançamentos</CardTitle>
+          <CardTitle>Últimos lançamentos no mês</CardTitle>
         </CardHeader>
         <CardContent>
           {recent.rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Nenhum lançamento ainda.</p>
+            <p className="text-sm text-muted-foreground">Nenhum lançamento neste mês.</p>
           ) : (
             <ul data-testid="dashboard-recent-transactions" className="space-y-2">
               {recent.rows.map((t) => (

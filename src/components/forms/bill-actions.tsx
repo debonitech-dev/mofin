@@ -43,7 +43,7 @@ export function BillActions({ billId }: { billId: string }) {
     <div className="flex shrink-0 gap-1.5">
       <Button type="button" size="sm" onClick={onMarkPaid} disabled={pending}>
         <CheckCircle2 aria-hidden="true" />
-        Paga
+        Dar baixa
       </Button>
       <Button type="button" size="icon-sm" variant="outline" onClick={onCancel} disabled={pending} aria-label="Cancelar conta">
         <X aria-hidden="true" />
