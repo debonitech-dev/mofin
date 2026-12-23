@@ -27,6 +27,11 @@ describe('buildCspHeaderValue', () => {
     expect(csp).toContain('https://lh3.googleusercontent.com');
   });
 
+  it('libera frame-src para o widget de conexão bancária da Pluggy', () => {
+    const csp = buildCspHeaderValue('abc123', false);
+    expect(csp).toContain('frame-src https://connect.pluggy.ai');
+  });
+
   it('usa o nonce em script-src em produção (style-src usa unsafe-inline: ver nota em headers.ts)', () => {
     const csp = buildCspHeaderValue('abc123', false);
     expect(csp).toContain("script-src 'self' 'nonce-abc123' 'strict-dynamic'");
