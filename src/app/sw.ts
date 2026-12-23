@@ -94,11 +94,10 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      // Ícone grande (colorido) exibido no corpo da notificação.
-      icon: "/brand/icon-512.png",
-      // Android desenha o "badge" da barra de status usando só o canal alfa
-      // da imagem (vira silhueta monocromática) — por isso é uma silhueta
-      // branca em fundo transparente, nunca o ícone colorido.
+      // Sem `icon` grande: o Android já mostra o ícone do app (do manifest)
+      // ao lado do título — somar um `icon` aqui duplicava a logo na
+      // notificação expandida (um ícone grande à esquerda + o do app à
+      // direita). Só o `badge` (monocromático, usado na barra de status).
       badge: "/brand/badge-96.png",
       data: { url: safeAppPath(payload.url) },
     }),
