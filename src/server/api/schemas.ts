@@ -645,6 +645,190 @@ export const patchNotificacoesSchema = z
 // ---------------------------------------------------------------------------
 
 /** Converte `URLSearchParams` em objeto simples (última ocorrência vence). */
+// ---------------------------------------------------------------------------
+// /api/v1/faturas* (ciclo de fatura de cartão — .omc/specs/spec-fatura-cartao.md)
+// ---------------------------------------------------------------------------
+
+function oneAccountRef(
+  v: { account?: string; account_id?: string },
+  ctx: z.RefinementCtx,
+  names: { name: string; id: string } = { name: 'account', id: 'account_id' },
+) {
+  if (v.account !== undefined && v.account_id !== undefined) {
+    ctx.addIssue({ code: 'custom', path: [names.name], message: `Informe ${names.name} OU ${names.id}, não ambos.` });
+  }
+}
+
+export const faturasQuerySchema = z
+  .object({
+    account: optionalName,
+    account_id: z.uuid().optional(),
+    status: z.enum(['open', 'closed', 'paid', 'all']).default('all'),
+    limit: z.coerce.number().int().min(1).max(100).default(12),
+  })
+  .strict()
+  .superRefine((v, ctx) => oneAccountRef(v, ctx));
+
+export const faturaAtualQuerySchema = z
+  .object({ account: optionalName, account_id: z.uuid().optional() })
+  .strict()
+  .superRefine((v, ctx) => oneAccountRef(v, ctx));
+
+export const fecharFaturaSchema = z
+  .object({
+    account: optionalName,
+    account_id: z.uuid().optional(),
+    invoice_id: z.uuid().optional(),
+    force: z.boolean().optional(),
+    /** Total que o usuário vê no app do banco (string decimal) — só compara, nunca ajusta. */
+    expected_total: z.string().trim().min(1).max(32).optional(),
+    expected_total_cents: z.number().int().optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    oneAccountRef(v, ctx);
+    if (v.expected_total !== undefined && v.expected_total_cents !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['expected_total'], message: 'Informe no máximo um entre expected_total e expected_total_cents.' });
+    }
+  });
+
+export const pagarFaturaSchema = z
+  .object({
+    account: optionalName,
+    account_id: z.uuid().optional(),
+    invoice_id: z.uuid().optional(),
+    /** Conta de origem do pagamento (nome ou id). Omitida ⇒ a sugerida na conta a pagar da fatura. */
+    source_account: optionalName,
+    source_account_id: z.uuid().optional(),
+    /** Opcional: se vier, precisa ser o total da fatura (v1 só aceita pagamento integral). */
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    paid_date: isoDateSchema.optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    oneAccountRef(v, ctx);
+    oneAccountRef(
+      { account: v.source_account, account_id: v.source_account_id },
+      ctx,
+      { name: 'source_account', id: 'source_account_id' },
+    );
+    if (v.amount !== undefined && v.amount_cents !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['amount'], message: 'Informe no máximo um entre amount e amount_cents.' });
+    }
+  });
+
+export const reabrirFaturaSchema = z
+  .object({ account: optionalName, account_id: z.uuid().optional(), invoice_id: z.uuid().optional() })
+  .strict()
+  .superRefine((v, ctx) => oneAccountRef(v, ctx));
+
+export const ativarFaturaSchema = z
+  .object({
+    account: optionalName,
+    account_id: z.uuid().optional(),
+    /** Sem `confirm: true` a resposta é só uma prévia (nada é gravado). */
+    confirm: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => oneAccountRef(v, ctx));
+
+// ---------------------------------------------------------------------------
+// /api/v1/orcamentos/base-zero* (orçamento base zero — .omc/specs/spec-orcamento-base-zero.md)
+// ---------------------------------------------------------------------------
+
+/** Mês `YYYY-MM`. */
+export const yearMonthSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês inválido (use YYYY-MM).');
+
+/** `YYYY-MM` → `YYYY-MM-01`. */
+export function yearMonthToIso(value: string): string {
+  return `${value}-01`;
+}
+
+function oneCategoryRef(
+  v: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+  name: string,
+  id: string,
+  required = true,
+) {
+  const hasName = v[name] !== undefined;
+  const hasId = v[id] !== undefined;
+  if (hasName && hasId) {
+    ctx.addIssue({ code: 'custom', path: [name], message: `Informe ${name} OU ${id}, não ambos.` });
+  } else if (required && !hasName && !hasId) {
+    ctx.addIssue({ code: 'custom', path: [name], message: `Informe ${name} (nome) ou ${id}.` });
+  }
+}
+
+function oneAmount(v: { amount?: string; amount_cents?: number }, ctx: z.RefinementCtx) {
+  if ((v.amount === undefined) === (v.amount_cents === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['amount'], message: 'Informe exatamente um entre amount e amount_cents.' });
+  }
+}
+
+export const baseZeroQuerySchema = z.object({ month: yearMonthSchema.optional() }).strict();
+
+export const ativarBaseZeroSchema = z
+  .object({
+    /** Mês de início (padrão: mês atual). Pode ser até 36 meses atrás. */
+    start_month: yearMonthSchema.optional(),
+  })
+  .strict();
+
+export const alocacaoSchema = z
+  .object({
+    operation: z.enum(['assign', 'unassign', 'set']),
+    category: optionalName,
+    category_id: z.uuid().optional(),
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    month: yearMonthSchema.optional(),
+    note: z.string().trim().max(200).optional(),
+    idempotency_key: idempotencyKeySchema.optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    oneCategoryRef(v, ctx, 'category', 'category_id');
+    oneAmount(v, ctx);
+  });
+
+export const movimentacaoSchema = z
+  .object({
+    from_category: optionalName,
+    from_category_id: z.uuid().optional(),
+    to_category: optionalName,
+    to_category_id: z.uuid().optional(),
+    amount: z.string().trim().min(1).max(32).optional(),
+    amount_cents: z.number().int().optional(),
+    month: yearMonthSchema.optional(),
+    allow_negative: z.boolean().optional(),
+    note: z.string().trim().max(200).optional(),
+    idempotency_key: idempotencyKeySchema.optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    oneCategoryRef(v, ctx, 'from_category', 'from_category_id');
+    oneCategoryRef(v, ctx, 'to_category', 'to_category_id');
+    oneAmount(v, ctx);
+  });
+
+export const movimentacoesQuerySchema = z
+  .object({
+    month: yearMonthSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+
+export const desfazerMovimentacaoQuerySchema = z
+  .object({ allow_negative: z.enum(['true', 'false']).optional() })
+  .strict();
+
+export const distribuirMetasSchema = z.object({ month: yearMonthSchema.optional() }).strict();
+
 export function searchParamsToObject(params: URLSearchParams): Record<string, string> {
   return Object.fromEntries(params.entries());
 }

@@ -120,6 +120,20 @@
       "when": 1797973126241,
       "tag": "0016_push_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798001192857,
+      "tag": "0017_card_invoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798003083960,
+      "tag": "0018_zero_based_budget",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,7 @@ import { apiError, apiNotFound, apiSuccess } from '@/server/api/respond';
 import { MAX_BODY_BYTES, idParamSchema, patchCategorySchema, zodErrorMessage } from '@/server/api/schemas';
 import { serializeCategory } from '@/server/api/serialize';
 import { archiveCategory, getCategory, updateCategory } from '@/server/dal/categories';
+import { ZeroBasedError } from '@/server/dal/zeroBasedCore';
 
 /** PATCH /api/v1/categorias/{id} (escopo categories:write). */
 export const PATCH = apiRoute<{ id: string }>('v1.categorias.update', 'categories:write', async (request, auth, params) => {
@@ -25,6 +26,8 @@ export const PATCH = apiRoute<{ id: string }>('v1.categorias.update', 'categorie
     return apiSuccess({ category: serializeCategory(updated) });
   } catch (error) {
     if (error instanceof Error && error.message === 'Categoria não encontrada.') return apiNotFound();
+    // Regra do orçamento base zero (409 category_has_allocations): code próprio via apiRoute.
+    if (error instanceof ZeroBasedError) throw error;
     if (error instanceof Error) return apiError(422, 'invalid_category', error.message);
     throw error;
   }
@@ -41,6 +44,8 @@ export const DELETE = apiRoute<{ id: string }>('v1.categorias.archive', 'categor
   try {
     await archiveCategory(auth.ctx, idParsed.data.id);
   } catch (error) {
+    // Orçamento base zero: 409 category_has_balance/category_has_allocations (code próprio via apiRoute).
+    if (error instanceof ZeroBasedError) throw error;
     if (error instanceof Error) return apiError(409, 'not_archivable', error.message);
     throw error;
   }

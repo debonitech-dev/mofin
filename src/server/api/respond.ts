@@ -1,5 +1,7 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
+import { CardInvoiceError } from '@/server/dal/cardInvoiceCore';
+import { ZeroBasedError } from '@/server/dal/zeroBasedCore';
 
 /**
  * Helpers de resposta padronizada da API v1 (ver
@@ -39,4 +41,27 @@ export function apiTooManyRequests(retryAfterSeconds?: number): NextResponse<Api
 
 export function apiNotFound(message = 'Recurso não encontrado.'): NextResponse<ApiErrorBody> {
   return apiError(404, 'not_found', message);
+}
+
+/**
+ * Converte um erro de regra de fatura de cartão (`CardInvoiceError`, com
+ * status/code estáveis e mensagem pronta para o assistente) na resposta
+ * padrão. `null` para qualquer outro erro (quem chama relança).
+ */
+export function cardInvoiceErrorResponse(error: unknown): NextResponse<ApiErrorBody> | null {
+  if (error instanceof CardInvoiceError) return apiError(error.status, error.code, error.message);
+  return null;
+}
+
+/**
+ * Converte um erro de regra do orçamento base zero (`ZeroBasedError`) na
+ * resposta padrão, com os campos extras do erro (ex. `available_cents`,
+ * `pending_cards`) ao lado de `error`. `null` para qualquer outro erro.
+ */
+export function zeroBasedErrorResponse(error: unknown): NextResponse<ApiErrorBody> | null {
+  if (!(error instanceof ZeroBasedError)) return null;
+  return NextResponse.json(
+    { ...error.details, error: { code: error.code, message: error.message } },
+    { status: error.status },
+  );
 }

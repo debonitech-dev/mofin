@@ -147,6 +147,8 @@ export interface ApiTransactionView {
   account: AccountRef;
   authorUserId: string;
   createdAt: Date;
+  /** Fatura de cartão do lançamento (ver `dal/cardInvoices.ts`), se houver. */
+  cardInvoiceId: string | null;
 }
 
 const transactionViewColumns = {
@@ -164,6 +166,7 @@ const transactionViewColumns = {
   accountName: financialAccounts.name,
   authorUserId: transactions.createdByUserId,
   createdAt: transactions.createdAt,
+  cardInvoiceId: transactions.cardInvoiceId,
 };
 
 type TransactionViewRow = {
@@ -181,6 +184,7 @@ type TransactionViewRow = {
   accountName: string;
   authorUserId: string;
   createdAt: Date;
+  cardInvoiceId: string | null;
 };
 
 function toView(r: TransactionViewRow): ApiTransactionView {
@@ -197,6 +201,7 @@ function toView(r: TransactionViewRow): ApiTransactionView {
     account: { id: r.accountId, name: r.accountName },
     authorUserId: r.authorUserId,
     createdAt: r.createdAt,
+    cardInvoiceId: r.cardInvoiceId,
   };
 }
 

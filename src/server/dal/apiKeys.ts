@@ -24,6 +24,8 @@ export const API_SCOPES = [
   'reports:read',
   'bills:read',
   'bills:write',
+  'invoices:read',
+  'invoices:write',
   'accounts:read',
   'accounts:write',
   'categories:read',

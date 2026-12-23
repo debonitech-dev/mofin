@@ -13,7 +13,13 @@ import {
   todayIso,
   zodErrorMessage,
 } from '@/server/api/schemas';
-import { serializeBudget, serializePossibleDuplicate, serializeTransaction } from '@/server/api/serialize';
+import {
+  serializeBudget,
+  serializeCardInvoice,
+  serializeEnvelope,
+  serializePossibleDuplicate,
+  serializeTransaction,
+} from '@/server/api/serialize';
 import {
   type CategoryRef,
   createApiTransaction,
@@ -26,6 +32,8 @@ import {
   listApiTransactions,
   resolveCategoryByName,
 } from '@/server/dal/apiV1';
+import { getCardInvoiceView } from '@/server/dal/cardInvoices';
+import { getEnvelopeForTransaction } from '@/server/dal/zeroBased';
 
 /**
  * POST /api/v1/lancamentos — cria despesa/receita (escopo transactions:write).
@@ -129,13 +137,29 @@ export const POST = apiRoute('v1.lancamentos.create', 'transactions:write', asyn
     budget = snapshot ? serializeBudget(snapshot) : null;
   }
 
+  // Orçamento base zero: disponível do envelope da categoria depois do
+  // lançamento (`null` no modo clássico). O `budget` clássico continua
+  // vindo junto (compatibilidade).
+  const envelope = await getEnvelopeForTransaction(ctx, {
+    categoryId: transaction.category?.id ?? null,
+    accountId: transaction.account.id,
+    occurredOn: transaction.occurredOn,
+    today,
+  });
+
+  // Compra em cartão com ciclo de fatura: em qual fatura caiu (um lançamento
+  // com data num período já fechado cai na fatura ABERTA seguinte).
+  const cardInvoice = transaction.cardInvoiceId ? await getCardInvoiceView(ctx, transaction.cardInvoiceId) : null;
+
   return apiSuccess(
     {
       transaction: serializeTransaction(transaction),
+      card_invoice: cardInvoice ? serializeCardInvoice(cardInvoice, today) : null,
       idempotent_replay: !created,
       category_status: transaction.category ? 'matched' : 'needs_review',
       category_suggestions: transaction.category ? [] : suggestions,
       budget,
+      envelope: envelope ? serializeEnvelope(envelope) : null,
       // Verificação inversa de duplicidade (§5.4): não bloqueia, só avisa.
       possible_duplicate_of: serializePossibleDuplicate(possibleDuplicateOf),
     },

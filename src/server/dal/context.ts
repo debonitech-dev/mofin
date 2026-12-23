@@ -89,6 +89,24 @@ export type NotificationEvent =
       description: string;
     }
   | {
+      /**
+       * Fatura de cartão fechada (manual ou automática — ver
+       * `dal/cardInvoices.ts`). Um evento por fatura; registrado só depois do
+       * commit do fechamento.
+       */
+      kind: 'card_invoice_closed';
+      walletId: string;
+      /** `null` = fechamento automático (cron/fallback do layout). */
+      actorId: string | null;
+      invoiceId: string;
+      accountName: string;
+      totalCents: number;
+      /** YYYY-MM-DD */
+      dueDate: string;
+      /** `paid` = fechou sem nada a pagar (estornos ≥ compras). */
+      status: 'closed' | 'paid';
+    }
+  | {
       /** Resumo de um lote automático (cron/fallback do layout) — sem autor humano. */
       kind: 'recurring_batch';
       walletId: string;

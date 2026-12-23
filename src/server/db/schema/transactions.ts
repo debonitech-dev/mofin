@@ -3,6 +3,7 @@ import { bigint, boolean, check, date, foreignKey, index, pgTable, text, timesta
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { apiKeys } from './apiKeys';
 import { users } from './auth';
+import { cardInvoices } from './cardInvoices';
 import { categories } from './categories';
 import { transactionSource, transactionType } from './enums';
 import { financialAccounts } from './financialAccounts';
@@ -41,6 +42,13 @@ export const transactions = pgTable(
     recurringRuleId: uuid('recurring_rule_id'),
     recurringOccurrence: date('recurring_occurrence', { mode: 'string' }),
     transferGroupId: uuid('transfer_group_id'),
+    /**
+     * Fatura de cartão à qual a compra/estorno pertence (ver
+     * `schema/cardInvoices.ts`). Gravada na criação (não recalculada por
+     * intervalo de datas depois). Só expense/income em cartão com ciclo
+     * ativo — nunca em pernas de transferência.
+     */
+    cardInvoiceId: uuid('card_invoice_id'),
     /** Soft delete. */
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
@@ -70,6 +78,11 @@ export const transactions = pgTable(
       foreignColumns: [recurringRules.walletId, recurringRules.id],
     }),
     foreignKey({
+      name: 'transactions_card_invoice_fk',
+      columns: [t.walletId, t.cardInvoiceId],
+      foreignColumns: [cardInvoices.walletId, cardInvoices.id],
+    }),
+    foreignKey({
       name: 'transactions_api_key_fk',
       columns: [t.walletId, t.apiKeyId],
       foreignColumns: [apiKeys.walletId, apiKeys.id],
@@ -91,5 +104,6 @@ export const transactions = pgTable(
     index('transactions_wallet_category_occurred_idx').on(t.walletId, t.categoryId, t.occurredOn),
     // Candidatos de dedup (§5.2).
     index('transactions_account_amount_occurred_idx').on(t.accountId, t.amountCents, t.occurredOn),
+    index('transactions_card_invoice_idx').on(t.cardInvoiceId),
   ],
 );

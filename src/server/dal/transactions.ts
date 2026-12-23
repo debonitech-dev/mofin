@@ -5,6 +5,17 @@ import { categories, financialAccounts, transactions, users } from '@/server/db/
 import { checkPossibleDuplicate } from '@/server/import/dedup';
 import { getDefaultAccount } from './accounts';
 import {
+  assertTransferNotManagedByInvoice,
+  ensureInvoiceForDate,
+  invoicePaidError,
+  isCycleActive,
+  loadCardCycleAccount,
+  lockInvoice,
+  lockInvoices,
+  recalcClosedInvoice,
+  type CardInvoice,
+} from './cardInvoiceCore';
+import {
   recordNotificationEvent,
   type NewTransactionInput,
   type PossibleDuplicate,
@@ -225,16 +236,31 @@ async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: strin
   if (!row) throw new Error('Conta não encontrada.');
 }
 
+/**
+ * Categoria precisa ser da carteira E do mesmo tipo do lançamento: receita
+ * com categoria de despesa (ou o contrário) é recusada aqui, no DAL — não só
+ * na UI/API. O orçamento base zero depende disso (`Σincome` = receitas sem
+ * categoria ou com categoria de receita; ver `dal/zeroBased.ts`).
+ */
 async function assertCategoryBelongsToWallet(
   ctx: WalletContext,
   categoryId: string,
+  type: 'expense' | 'income',
+  checkKind = true,
 ): Promise<void> {
   const [row] = await ctx.db
-    .select({ id: categories.id })
+    .select({ id: categories.id, kind: categories.kind })
     .from(categories)
     .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
     .limit(1);
   if (!row) throw new Error('Categoria não encontrada.');
+  if (checkKind && row.kind !== type) {
+    throw new Error(
+      type === 'income'
+        ? 'Receita não pode usar uma categoria de despesa.'
+        : 'Despesa não pode usar uma categoria de receita.',
+    );
+  }
 }
 
 /**
@@ -253,6 +279,7 @@ async function assertCategoryBelongsToWallet(
 export async function createTransaction(
   ctx: WalletContext,
   input: NewTransactionInput,
+  options: { skipCategoryKindCheck?: boolean } = {},
 ): Promise<CreatedTransaction> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new Error('O valor do lançamento precisa ser maior que zero.');
@@ -273,8 +300,16 @@ export async function createTransaction(
   }
 
   if (input.categoryId) {
-    await assertCategoryBelongsToWallet(ctx, input.categoryId);
+    // Checagem de tipo só para entrada direta (API v1 / Server Action). Os
+    // caminhos internos — materialização de recorrente e baixa (manual ou
+    // auto-pay) de conta a pagar — reaproveitam a categoria já gravada na
+    // regra/bill, que pode ser legado inconsistente de antes desta validação;
+    // recusar ali quebraria o cron/débito automático sem ação possível do usuário.
+    // Flag explícita (não derivada de `externalId`, que vem do cliente na API).
+    const internalPath = input.source === 'recurring' || options.skipCategoryKindCheck === true;
+    await assertCategoryBelongsToWallet(ctx, input.categoryId, input.type, !internalPath);
   }
+  const resolvedAccountId: string = accountId;
 
   // Roda antes do insert: dispensa `excludeTransactionId` e não precisa de
   // conexão paralela (pode estar dentro de `ctx.db.transaction`, ex.: bills).
@@ -287,27 +322,45 @@ export async function createTransaction(
     description: input.description,
   });
 
-  const [row] = await ctx.db
-    .insert(transactions)
-    .values({
-      walletId: ctx.walletId,
-      accountId,
-      categoryId: input.categoryId ?? null,
-      createdByUserId: ctx.userId,
-      type: input.type,
-      amountCents: input.amountCents,
-      occurredOn: input.occurredOn,
-      occurredAtTime: input.occurredAtTime ?? null,
-      description: input.description,
-      notes: input.notes ?? null,
-      source: input.source,
-      apiKeyId: input.apiKeyId ?? ctx.apiKeyId ?? null,
-      externalId: input.externalId ?? null,
-      accountInferred,
-      recurringRuleId: input.recurringRuleId ?? null,
-      recurringOccurrence: input.recurringOccurrence ?? null,
-    })
-    .returning();
+  const insertRow = async (db: WalletContext['db'], cardInvoiceId: string | null) => {
+    const [inserted] = await db
+      .insert(transactions)
+      .values({
+        walletId: ctx.walletId,
+        accountId: resolvedAccountId,
+        categoryId: input.categoryId ?? null,
+        createdByUserId: ctx.userId,
+        type: input.type,
+        amountCents: input.amountCents,
+        occurredOn: input.occurredOn,
+        occurredAtTime: input.occurredAtTime ?? null,
+        description: input.description,
+        notes: input.notes ?? null,
+        source: input.source,
+        apiKeyId: input.apiKeyId ?? ctx.apiKeyId ?? null,
+        externalId: input.externalId ?? null,
+        accountInferred,
+        recurringRuleId: input.recurringRuleId ?? null,
+        recurringOccurrence: input.recurringOccurrence ?? null,
+        cardInvoiceId,
+      })
+      .returning();
+    return inserted;
+  };
+
+  // Cartão com ciclo de fatura ativo: grava a fatura na criação, dentro de
+  // uma transação que trava a fatura alvo (FOR SHARE) até o insert — ver
+  // `ensureInvoiceForDate`. Demais contas: insert simples, como antes.
+  const row = isCycleActive(await loadCardCycleAccount(ctx, resolvedAccountId))
+    ? await ctx.db.transaction(async (tx) => {
+        const invoice = await ensureInvoiceForDate(
+          { ...ctx, db: tx },
+          resolvedAccountId,
+          input.occurredOn,
+        );
+        return insertRow(tx, invoice?.id ?? null);
+      })
+    : await insertRow(ctx.db, null);
   if (!row) throw new Error('Falha ao criar lançamento.');
 
   // Notificação push (só registro, sem I/O — ver `recordNotificationEvent`).
@@ -348,17 +401,28 @@ export async function mergeDuplicateTransaction(
 ): Promise<Transaction> {
   if (newId === existingId) throw new Error('Não é possível mesclar um lançamento com ele mesmo.');
   return ctx.db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.walletId, ctx.walletId),
-          isNull(transactions.deletedAt),
-          inArray(transactions.id, [newId, existingId]),
-        ),
-      )
-      .for('update');
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    const selectPair = () =>
+      tx
+        .select()
+        .from(transactions)
+        .where(
+          and(
+            eq(transactions.walletId, ctx.walletId),
+            isNull(transactions.deletedAt),
+            inArray(transactions.id, [newId, existingId]),
+          ),
+        );
+
+    // Ordem de travas (ver `dal/cardInvoiceCore.ts`): faturas → lançamentos.
+    // Lê sem trava para descobrir as faturas, trava as faturas, depois
+    // trava os lançamentos e revalida o vínculo.
+    const preview = await selectPair();
+    const invoiceIds = preview.flatMap((r) => (r.cardInvoiceId ? [r.cardInvoiceId] : []));
+    const lockedInvoices = await lockInvoices(txCtx, invoiceIds);
+    if (lockedInvoices.some((i) => i.status === 'paid')) throw invoicePaidError();
+
+    const rows = await selectPair().for('update');
     const created = rows.find((r) => r.id === newId);
     const existing = rows.find((r) => r.id === existingId);
     if (!created || !existing) throw new Error('Lançamento não encontrado.');
@@ -368,6 +432,10 @@ export async function mergeDuplicateTransaction(
     if (created.type !== existing.type || created.amountCents !== existing.amountCents) {
       throw new Error('Só é possível mesclar lançamentos do mesmo tipo e valor.');
     }
+    const lockedIds = new Set(lockedInvoices.map((i) => i.id));
+    if ([created, existing].some((r) => r.cardInvoiceId && !lockedIds.has(r.cardInvoiceId))) {
+      throw new Error('O lançamento mudou durante a mesclagem. Tente novamente.');
+    }
 
     const values: Partial<typeof transactions.$inferInsert> = {};
     if (!existing.categoryId && created.categoryId) values.categoryId = created.categoryId;
@@ -375,6 +443,12 @@ export async function mergeDuplicateTransaction(
     if (existing.accountInferred && !created.accountInferred) {
       values.accountId = created.accountId;
       values.accountInferred = false;
+      // Conta mudou: o vínculo de fatura do lançamento mantido acompanha a
+      // conta nova (fatura aberta do cartão, ou nenhuma).
+      if (created.accountId !== existing.accountId) {
+        const invoice = await ensureInvoiceForDate(txCtx, created.accountId, existing.occurredOn);
+        values.cardInvoiceId = invoice?.id ?? null;
+      }
     }
 
     let kept = existing;
@@ -391,6 +465,9 @@ export async function mergeDuplicateTransaction(
       .update(transactions)
       .set({ deletedAt: new Date() })
       .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, created.id)));
+
+    // Fatura fechada que perdeu um lançamento: recalcula a conta a pagar.
+    for (const invoice of lockedInvoices) await recalcClosedInvoice(txCtx, invoice);
     return kept;
   });
 }
@@ -406,7 +483,16 @@ export interface TransactionPatch {
   notes?: string | null;
 }
 
-/** Edita um lançamento manual/de importação. Transferências usam `updateTransfer`. */
+/**
+ * Edita um lançamento manual/de importação. Transferências usam `updateTransfer`.
+ *
+ * Lançamento de cartão com ciclo de fatura (ver `dal/cardInvoiceCore.ts`):
+ * roda numa transação que trava a fatura atual (FOR UPDATE) antes de mexer
+ * no lançamento. Fatura `paid` ⇒ valor/data/conta não podem mudar (409
+ * `invoice_paid`). Fatura `closed` ⇒ a conta a pagar dela é recalculada na
+ * mesma transação. Data/conta que saem do período da fatura atual ⇒ o
+ * lançamento vai para a fatura aberta correspondente (ou para nenhuma).
+ */
 export async function updateTransaction(
   ctx: WalletContext,
   transactionId: string,
@@ -434,7 +520,7 @@ export async function updateTransaction(
     throw new Error('O valor do lançamento precisa ser maior que zero.');
   }
   if (patch.accountId) await assertAccountBelongsToWallet(ctx, patch.accountId);
-  if (patch.categoryId) await assertCategoryBelongsToWallet(ctx, patch.categoryId);
+  if (patch.categoryId) await assertCategoryBelongsToWallet(ctx, patch.categoryId, current.type);
 
   const values: Partial<typeof transactions.$inferInsert> = {};
   if (patch.accountId !== undefined) {
@@ -448,11 +534,73 @@ export async function updateTransaction(
   if (patch.description !== undefined) values.description = patch.description;
   if (patch.notes !== undefined) values.notes = patch.notes;
 
-  const [row] = await ctx.db
-    .update(transactions)
-    .set(values)
-    .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId)))
-    .returning();
+  const targetAccountId = patch.accountId ?? current.accountId;
+  const usesInvoiceFlow =
+    current.cardInvoiceId !== null ||
+    isCycleActive(await loadCardCycleAccount(ctx, targetAccountId));
+
+  const row = usesInvoiceFlow
+    ? await ctx.db.transaction(async (tx) => {
+        const txCtx: WalletContext = { ...ctx, db: tx };
+        let oldInvoice: CardInvoice | undefined;
+        if (current.cardInvoiceId) {
+          oldInvoice = await lockInvoice(txCtx, current.cardInvoiceId);
+        }
+        // Revalida depois da trava (o vínculo pode ter mudado no meio-tempo).
+        const [fresh] = await tx
+          .select()
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.walletId, ctx.walletId),
+              eq(transactions.id, transactionId),
+              isNull(transactions.deletedAt),
+            ),
+          )
+          .limit(1)
+          .for('update');
+        if (!fresh) throw new Error('Lançamento não encontrado.');
+        if (fresh.cardInvoiceId !== current.cardInvoiceId) {
+          throw new Error('O lançamento mudou durante a edição. Tente novamente.');
+        }
+
+        const targetDate = patch.occurredOn ?? fresh.occurredOn;
+        const placementChanged =
+          targetAccountId !== fresh.accountId || targetDate !== fresh.occurredOn;
+        const amountChanged =
+          patch.amountCents !== undefined && patch.amountCents !== fresh.amountCents;
+        if (oldInvoice?.status === 'paid' && (placementChanged || amountChanged))
+          throw invoicePaidError();
+
+        if (placementChanged) {
+          const staysInOld =
+            oldInvoice &&
+            oldInvoice.accountId === targetAccountId &&
+            oldInvoice.periodStart <= targetDate &&
+            targetDate < oldInvoice.closingDate;
+          if (!staysInOld) {
+            const invoice = await ensureInvoiceForDate(txCtx, targetAccountId, targetDate);
+            values.cardInvoiceId = invoice?.id ?? null;
+          }
+        }
+
+        const [updated] = await tx
+          .update(transactions)
+          .set(values)
+          .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId)))
+          .returning();
+        if (!updated) throw new Error('Lançamento não encontrado.');
+        if (oldInvoice && (placementChanged || amountChanged))
+          await recalcClosedInvoice(txCtx, oldInvoice);
+        return updated;
+      })
+    : (
+        await ctx.db
+          .update(transactions)
+          .set(values)
+          .where(and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId)))
+          .returning()
+      )[0];
   if (!row) throw new Error('Lançamento não encontrado.');
 
   if (row.type !== 'transfer') {
@@ -470,7 +618,12 @@ export async function updateTransaction(
   return row;
 }
 
-/** Soft delete. Se o lançamento for uma perna de transferência, apaga as duas. */
+/**
+ * Soft delete. Se o lançamento for uma perna de transferência, apaga as duas.
+ * Transferência que paga uma fatura ⇒ 409 `managed_by_invoice`. Lançamento
+ * de fatura `paid` ⇒ 409 `invoice_paid`; de fatura `closed` ⇒ recalcula a
+ * conta a pagar na mesma transação.
+ */
 export async function softDeleteTransaction(
   ctx: WalletContext,
   transactionId: string,
@@ -482,6 +635,7 @@ export async function softDeleteTransaction(
       type: transactions.type,
       amountCents: transactions.amountCents,
       description: transactions.description,
+      cardInvoiceId: transactions.cardInvoiceId,
     })
     .from(transactions)
     .where(
@@ -493,6 +647,8 @@ export async function softDeleteTransaction(
     )
     .limit(1);
   if (!current) throw new Error('Lançamento não encontrado.');
+  if (current.transferGroupId)
+    await assertTransferNotManagedByInvoice(ctx, current.transferGroupId);
 
   const where = current.transferGroupId
     ? and(
@@ -501,7 +657,25 @@ export async function softDeleteTransaction(
       )
     : and(eq(transactions.walletId, ctx.walletId), eq(transactions.id, transactionId));
 
-  await ctx.db.update(transactions).set({ deletedAt: new Date() }).where(where);
+  const invoiceId = current.cardInvoiceId;
+  if (invoiceId) {
+    await ctx.db.transaction(async (tx) => {
+      const txCtx: WalletContext = { ...ctx, db: tx };
+      const invoice = await lockInvoice(txCtx, invoiceId);
+      if (invoice?.status === 'paid') throw invoicePaidError();
+      const deleted = await tx
+        .update(transactions)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(where, isNull(transactions.deletedAt), eq(transactions.cardInvoiceId, invoiceId)),
+        )
+        .returning({ id: transactions.id });
+      if (deleted.length === 0) throw new Error('Lançamento não encontrado.');
+      if (invoice) await recalcClosedInvoice(txCtx, invoice);
+    });
+  } else {
+    await ctx.db.update(transactions).set({ deletedAt: new Date() }).where(where);
+  }
 
   // Transferências ficam fora do escopo das notificações (criar/editar/excluir).
   if (!current.transferGroupId && current.type !== 'transfer') {
@@ -530,6 +704,11 @@ export interface NewTransferInput {
   occurredOn: string;
   description?: string;
   notes?: string;
+  /** Origem gravada nas duas pernas (padrão `manual`). */
+  source?: Transaction['source'];
+  /** Chave de idempotência — gravada SÓ na perna de saída (UNIQUE por origem). */
+  externalId?: string;
+  apiKeyId?: string | null;
 }
 
 export interface TransferLeg {
@@ -614,7 +793,9 @@ export async function createTransfer(
         occurredOn: input.occurredOn,
         description,
         notes,
-        source: 'manual',
+        source: input.source ?? 'manual',
+        apiKeyId: input.apiKeyId ?? null,
+        externalId: input.externalId ?? null,
         transferGroupId,
       })
       .returning();
@@ -631,7 +812,8 @@ export async function createTransfer(
         occurredOn: input.occurredOn,
         description,
         notes,
-        source: 'manual',
+        source: input.source ?? 'manual',
+        apiKeyId: input.apiKeyId ?? null,
         transferGroupId,
       })
       .returning();
@@ -656,7 +838,11 @@ export interface TransferPatch {
   notes?: string | null;
 }
 
-/** Edita as duas pernas de uma transferência de uma vez (mantém os valores simétricos). */
+/**
+ * Edita as duas pernas de uma transferência de uma vez (mantém os valores
+ * simétricos). Transferência que paga uma fatura não pode ter valor/data
+ * alterados (409 `managed_by_invoice`).
+ */
 export async function updateTransfer(
   ctx: WalletContext,
   transferGroupId: string,
@@ -679,6 +865,9 @@ export async function updateTransfer(
       ),
     );
   if (legs.length === 0) throw new Error('Transferência não encontrada.');
+  if (patch.amountCents !== undefined || patch.occurredOn !== undefined) {
+    await assertTransferNotManagedByInvoice(ctx, transferGroupId);
+  }
 
   const values: Partial<typeof transactions.$inferInsert> = {};
   if (patch.amountCents !== undefined) values.amountCents = patch.amountCents;

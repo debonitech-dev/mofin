@@ -32,6 +32,25 @@ export const transactionSource = pgEnum('transaction_source', [
 
 export const billStatus = pgEnum('bill_status', ['pending', 'paid', 'canceled']);
 
+/** Ciclo de fatura de cartão (ver `schema/cardInvoices.ts`). */
+export const cardInvoiceStatus = pgEnum('card_invoice_status', ['open', 'closed', 'paid']);
+
+/** Modo de orçamento da carteira (ver `dal/zeroBased.ts`). `classic` = limite mensal por categoria. */
+export const budgetMode = pgEnum('budget_mode', ['classic', 'zero_based']);
+
+/**
+ * Natureza de uma linha do ledger de alocações do orçamento base zero
+ * (`budget_allocations`): `assign` (atribuir/retirar/definir), `move` (perna
+ * de movimentação entre categorias), `auto_fill` (distribuir pelas metas),
+ * `reversal` (estorno de um grupo — nunca se apaga linha).
+ */
+export const budgetAllocationKind = pgEnum('budget_allocation_kind', [
+  'assign',
+  'move',
+  'auto_fill',
+  'reversal',
+]);
+
 /** Categoria descritiva de uma meta financeira (§ metas): sem efeito no cálculo de progresso. */
 export const goalKind = pgEnum('goal_kind', ['saving', 'travel', 'debt', 'other']);
 

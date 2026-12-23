@@ -78,12 +78,19 @@ export async function markBillPaidAction(
   const limited = await writeLimiter.limit(`user:${ctx.userId}`);
   if (!limited.success) return { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' };
 
-  const result = await markBillStatus(
-    ctx,
-    id.data,
-    { status: 'paid', paidDate: todayIsoSaoPaulo(), ...(accountId ? { accountId } : {}) },
-    todayIsoSaoPaulo(),
-  );
+  // Conta de fatura de cartão: sem conta de origem válida, `markBillStatus`
+  // lança `CardInvoiceError` (422 invalid_source_account) com mensagem pronta.
+  let result: Awaited<ReturnType<typeof markBillStatus>>;
+  try {
+    result = await markBillStatus(
+      ctx,
+      id.data,
+      { status: 'paid', paidDate: todayIsoSaoPaulo(), ...(accountId ? { accountId } : {}) },
+      todayIsoSaoPaulo(),
+    );
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Não foi possível pagar a conta.' };
+  }
   switch (result.outcome) {
     case 'not_found':
       return { ok: false, message: 'Conta não encontrada.' };
@@ -142,7 +149,13 @@ export async function cancelBillAction(billId: string): Promise<{ ok: boolean; m
   const limited = await writeLimiter.limit(`user:${ctx.userId}`);
   if (!limited.success) return { ok: false, message: 'Muitas tentativas. Tente novamente mais tarde.' };
 
-  const result = await markBillStatus(ctx, id.data, { status: 'canceled' }, todayIsoSaoPaulo());
+  let result: Awaited<ReturnType<typeof markBillStatus>>;
+  try {
+    result = await markBillStatus(ctx, id.data, { status: 'canceled' }, todayIsoSaoPaulo());
+  } catch (error) {
+    // Ex.: conta de fatura de cartão (409 managed_by_invoice — reabra a fatura).
+    return { ok: false, message: error instanceof Error ? error.message : 'Não foi possível cancelar a conta.' };
+  }
   switch (result.outcome) {
     case 'not_found':
       return { ok: false, message: 'Conta não encontrada.' };

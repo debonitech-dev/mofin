@@ -59,6 +59,11 @@ Todo erro segue o formato abaixo, sem stack trace nem detalhes internos:
 | 404 | `not_found` | ID inexistente ou de outra carteira (a API não revela a diferença) |
 | 409 | `invalid_transition` | `PATCH /bills/{id}` com transição inválida (ex.: pagar conta cancelada) |
 | 409 | `phone_already_registered` | `POST/PATCH /contatos`: telefone já cadastrado nesta carteira |
+| 409 | `managed_by_invoice` | Conta a pagar ou transferência de pagamento gerenciada por uma fatura de cartão (editar valor/vencimento, cancelar, excluir) |
+| 409 | `invoice_paid` | Lançamento de fatura já paga: valor, data ou conta não podem mudar, nem excluir |
+| 409 | `invoice_open` / `invoice_not_due_to_close` / `next_invoice_exists` / `closed_invoice_pending` / `card_cycle_active` | Ver seção "Faturas de cartão" |
+| 422 | `card_cycle_not_configured` / `card_cycle_not_active` / `not_a_credit_card` / `account_required` | Ver seção "Faturas de cartão" |
+| 422 | `invalid_source_account` / `partial_payment_unsupported` / `no_closable_invoice` / `no_payable_invoice` / `no_reopenable_invoice` | Ver seção "Faturas de cartão" |
 | 413 | `payload_too_large` | Corpo acima de 8 KB |
 | 422 | `category_not_found` | `category_id` inexistente para o tipo |
 | 422 | `author_not_found` | `author_user_id` não pertence à carteira |
@@ -98,8 +103,8 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `accounts:write` | `POST /contas`, `PATCH /contas/{id}`, `DELETE /contas/{id}` |
 | `categories:read` | `GET /categorias` |
 | `categories:write` | `POST /categorias`, `PATCH /categorias/{id}`, `DELETE /categorias/{id}` |
-| `budgets:read` | `GET /orcamentos` |
-| `budgets:write` | `POST /orcamentos`, `PATCH /orcamentos/{id}`, `DELETE /orcamentos/{id}` |
+| `budgets:read` | `GET /orcamentos`, `GET /orcamentos/base-zero`, `GET /orcamentos/base-zero/movimentacoes` |
+| `budgets:write` | `POST /orcamentos`, `PATCH /orcamentos/{id}`, `DELETE /orcamentos/{id}`, `POST /orcamentos/base-zero/{ativar,desativar,alocacoes,movimentacoes,distribuir-metas}` (ativar/desativar: só o dono), `DELETE /orcamentos/base-zero/movimentacoes/{group_id}` |
 | `recurring:read` | `GET /recorrentes` |
 | `recurring:write` | `POST /recorrentes`, `PATCH /recorrentes/{id}` |
 | `goals:read` | `GET /metas`, `GET /metas/{id}` |
@@ -112,6 +117,10 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 `GET /contatos?phone=` também aceita uma chave com `transactions:write`. Assim o assistente consulta o remetente com a mesma chave com que lança, sem editar chaves antigas.
 
 | `notifications:write` | `GET/PATCH /notificacoes` (liga/desliga notificações push de um membro) |
+| `invoices:read` | `GET /faturas`, `GET /faturas/atual`, `GET /faturas/{id}` |
+| `invoices:write` | `POST /faturas/fechar`, `POST /faturas/reabrir`, `POST /faturas/pagar` (+ `transactions:write`), `POST /faturas/ativar` (+ `accounts:write`) |
+
+Toda chave ativa com `bills:read`/`bills:write` ganhou `invoices:read`/`invoices:write` na migração 0017.
 
 Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com `goals:read`/`goals:write` ganhou `debts:read`/`debts:write` automaticamente na migração — nenhuma chave em uso quebrou quando o recurso foi publicado. Para uma chave nova, marque os escopos de dívidas explicitamente.
 
@@ -909,6 +918,176 @@ Liga/desliga notificações push de um membro. Escopo `notifications:write`.
 | `author_user_id` | não | Deve ser membro da carteira. Sem este campo, afeta o dono da chave — resolva o remetente com `GET /contatos?phone=` primeiro (ver "Fluxo recomendado" acima) |
 
 Resposta `200`: `{ "user_id": "…", "push_enabled": false }`. `author_user_id` que não pertence à carteira: `422 author_not_found`.
+
+---
+
+### Faturas de cartão (`/api/v1/faturas*`)
+
+Ciclo de fatura por cartão de crédito. Regras que o assistente deve saber:
+
+- **Compra no cartão continua sendo despesa** (conta no orçamento na data da compra). **Pagar a fatura é uma transferência** (conta de origem → cartão), nunca despesa — não lance o pagamento da fatura como despesa nem crie regra recorrente "fatura".
+- **Ativação é opt-in por cartão.** Cartão precisa de `closing_day`/`due_day` (`PATCH /contas/{id}`) e de `POST /faturas/ativar` com `confirm: true`. Antes disso as rotas respondem `422 card_cycle_not_configured` / `card_cycle_not_active`.
+- Período da fatura: `[period_start, closing_date)` — `closing_date` é **exclusivo** (compra no dia do fechamento cai na fatura seguinte). `last_purchase_date` é o último dia que ainda entra.
+- Compra com data num período já fechado cai na **próxima fatura aberta**. A resposta de `POST /lancamentos` traz `card_invoice` dizendo em qual fatura a compra entrou.
+- A fatura fecha sozinha no dia do fechamento (cron diário) e vira uma conta a pagar (aparece em `/pendencias` com `card_invoice_id`). Os membros recebem um push "Fatura fechada".
+- v1: só pagamento **integral**.
+- Todas aceitam `account` (nome) ou `account_id`. Sem nenhum dos dois, usam o único cartão com ciclo ativo; com mais de um, `422 account_required` + `available_cards`.
+- `warnings[]` com `code: "recurring_rule_overlap"`: há uma regra recorrente que parece simular a fatura (contaria o gasto 2x) — sugira desativá-la.
+
+Objeto `invoice`:
+
+```json
+{
+  "id": "…", "account": { "id": "…", "name": "Nubank" },
+  "reference_month": "2027-02", "period_start": "2027-01-05", "closing_date": "2027-02-05",
+  "last_purchase_date": "2027-02-04", "due_date": "2027-02-12", "days_until_due": 20,
+  "status": "open", "total_cents": 15000, "total": "150.00",
+  "expense_cents": 15000, "income_cents": 0, "carried_balance_cents": 0, "transaction_count": 1,
+  "closed_total_cents": null, "closed_at": null, "closed_automatically": null, "paid_at": null,
+  "bill": null
+}
+```
+
+`status`: `open` (recebendo compras) → `closed` (fechada, com `bill` pendente) → `paid`. Fatura que fecha com total ≤ 0 (estornos ≥ compras) vai direto para `paid` e o crédito entra em `carried_balance_cents` da seguinte. `bill` (quando fechada): `{ id, status, amount_cents, amount, suggested_source_account_id, paid_transaction_id }`.
+
+#### POST /api/v1/faturas/ativar
+
+Escopos `invoices:write` + `accounts:write`. Corpo: `{ "account": "Nubank", "confirm": true }`.
+
+Sem `confirm: true` responde só a **prévia** (`preview: true`, nada gravado) — mostre ao usuário e peça confirmação. Com `confirm: true`: cria a fatura aberta do ciclo corrente, liga os lançamentos com data dentro desse ciclo (nada antes nem depois) e **reconcilia o saldo** do cartão (`balance_adjustment_cents` em `initial_balance_cents`) para que saldo = −(fatura aberta). Compras de ciclos anteriores são tratadas como já pagas; lançamentos anteriores ao início do ciclo nunca entram em fatura.
+
+Resposta: `{ activated, already_active, preview, account, first_invoice: { reference_month, period_start, closing_date, due_date }, linked_transaction_count, open_total_cents, previous_balance_cents, balance_adjustment_cents, new_balance_cents, invoice, warnings }`. Erros: `422 not_a_credit_card`, `422 card_cycle_not_configured`.
+
+#### GET /api/v1/faturas/atual
+
+Escopo `invoices:read`. Query: `account` ou `account_id`. Resposta: `{ today, invoice, pending_payment: [invoice…], warnings }` — `invoice` é a fatura aberta corrente com o total parcial; `pending_payment` são as fechadas aguardando pagamento.
+
+#### GET /api/v1/faturas
+
+Escopo `invoices:read`. Query: `account`/`account_id` (opcional), `status` (`open`|`closed`|`paid`|`all`, padrão `all`), `limit` (1–100, padrão 12). Resposta: `{ today, data: [invoice…], count }`, mais recentes primeiro.
+
+#### GET /api/v1/faturas/{id}
+
+Escopo `invoices:read`. Resposta: `{ invoice, transactions: [{ id, type, amount_cents, amount, description, occurred_on, category }] }`.
+
+#### POST /api/v1/faturas/fechar
+
+Escopo `invoices:write`. Corpo: `{ "account": "Nubank", "invoice_id"?: "…", "force"?: true, "expected_total"?: "150.00" }`.
+
+Fecha a fatura aberta mais antiga (ou `invoice_id`). Idempotente: já fechada ⇒ `200` com `changed: false`. Antes do dia de fechamento ⇒ `409 invoice_not_due_to_close`; `force: true` antecipa (a fatura passa a terminar hoje; recusado com `409 next_invoice_exists` se a seguinte já existe). `expected_total` (o valor do app do banco) só compara: `difference_cents = expected − total`, sem ajustar nada. Resposta: `{ changed, invoice, difference_cents, warnings }`. Sem fatura aberta: `422 no_closable_invoice`.
+
+#### POST /api/v1/faturas/pagar
+
+Escopos `invoices:write` + `transactions:write`. Corpo: `{ "account": "Nubank", "source_account"?: "Itaú", "source_account_id"?: "…", "invoice_id"?: "…", "amount"?: "150.00", "paid_date"?: "YYYY-MM-DD" }`.
+
+Paga integralmente a fatura fechada mais antiga (ou `invoice_id`) com uma transferência da conta de origem para o cartão. Sem `source_account`, usa a sugerida (`bill.suggested_source_account_id`, a conta padrão). Idempotente (`changed: false` se já paga). Resposta: `{ changed, invoice, bill }`. Erros: `409 invoice_open` (feche antes), `422 no_payable_invoice`, `422 partial_payment_unsupported` (`amount` diferente do total), `422 invalid_source_account` (origem inexistente, cartão ou vale). O mesmo pagamento pode ser feito por `PATCH /bills/{id}` com `status: "paid"`.
+
+#### POST /api/v1/faturas/reabrir
+
+Escopo `invoices:write`. Corpo: `{ "account": "Nubank", "invoice_id"?: "…" }`. Reabre a fatura fechada mais recente ainda não paga (apaga a conta a pagar dela) para corrigir lançamentos e fechar de novo. Erros: `409 invoice_open`, `409 invoice_paid`, `422 no_reopenable_invoice`.
+
+#### Interações com outras rotas
+
+- `PATCH/DELETE /bills/{id}` numa conta de fatura: editar valor/vencimento, cancelar ou excluir ⇒ `409 managed_by_invoice` (reabra a fatura). `account_id` (origem sugerida) e descrição podem mudar.
+- `PATCH/DELETE /lancamentos/{id}` na transferência de pagamento de fatura ⇒ `409 managed_by_invoice`; num lançamento de fatura paga (valor/data/conta ou excluir) ⇒ `409 invoice_paid`. Editar/excluir lançamento de fatura fechada recalcula a conta a pagar dela.
+- `PATCH /contas/{id}` mudando `closing_day`/`due_day`/`type` de cartão ativo: vale só para a **próxima** fatura; recusado com `409 closed_invoice_pending` se há fatura fechada sem pagamento, e `409 card_cycle_active` ao tentar apagar os dias.
+
+---
+
+### Orçamento base zero (`/api/v1/orcamentos/base-zero*`)
+
+Modo opcional, por carteira (estilo YNAB): todo dinheiro que entra precisa ganhar uma função. O assistente gerencia tudo por aqui. Escopos: `budgets:read` (leitura) e `budgets:write` (escritas) — sem escopo novo. Ativar/desativar exige também ser o **dono** da carteira.
+
+Conceitos (o assistente deve explicar assim ao usuário):
+
+- **A distribuir (RTA, `ready_to_assign_cents`)**: dinheiro das contas *dentro do orçamento* ainda sem categoria. Sobe com receitas; desce ao alocar.
+- **Disponível (`available_cents`) por categoria**: `carry + alocado − gasto`. Saldo **positivo rola** para o mês seguinte; saldo **negativo NÃO rola** — o excesso é descontado do RTA no mês seguinte.
+- Contas **dentro do orçamento**: corrente, poupança, dinheiro, cartão de crédito, outros. **Fora**: investimento, vale-refeição, vale-combustível (gasto nelas não mexe em nada).
+- Compra no cartão consome a categoria **na data da compra**. **Pagar a fatura é transferência entre contas do orçamento ⇒ não muda RTA nem disponíveis.**
+- Transferência/recarga de uma conta do orçamento **para** investimento ou vale **reduz o RTA** (o dinheiro saiu do orçamento). O inverso aumenta.
+- Despesa **sem categoria** (ou em categoria arquivada) reduz o RTA **já no mês corrente**. Receita sem categoria ou em categoria de receita soma ao RTA. Receita com categoria de despesa é recusada.
+- Só se aloca em **categoria principal de despesa**; o gasto das subcategorias soma no pai.
+- As metas mensais cadastradas em `/orcamentos` viram a **meta** (`target_cents`) de cada categoria, usada por `distribuir-metas`.
+
+Categoria: `category` (nome, casado sem acento/maiúsculas) **ou** `category_id`. Nome não encontrado ⇒ `422 category_not_found` + `category_suggestions`. Valores: `amount` (string decimal) **ou** `amount_cents`. Mês: `month` `YYYY-MM` (padrão: mês atual; até 12 meses à frente; nunca antes do início ⇒ `422 month_before_start` / `month_out_of_range`).
+
+Fluxo recomendado para o Muse:
+
+1. `GET /orcamentos/base-zero` → se `mode: "classic"`, pergunte se o dono quer ativar.
+2. `POST /orcamentos/base-zero/ativar` (dono). Se vier `409 card_reconciliation_pending`, mostre `pending_cards` (prévia do ajuste de saldo de cada cartão), confirme com o usuário e rode `POST /faturas/ativar` com `confirm: true` para cada cartão; depois repita a ativação. A resposta traz `unbudgeted_spent_cents` (gastos do mês já lançados que aparecem como excesso até serem cobertos).
+3. "Recebi o salário" → lançar a receita normalmente (`POST /lancamentos`) e mostrar o novo RTA.
+4. "Coloca 600 no mercado" → `POST /orcamentos/base-zero/alocacoes` (`assign`). "Tira 50 do lazer" → `unassign`. "Mercado fica com 800 este mês" → `set`.
+5. "Passa 100 do lazer pro mercado" → `POST /orcamentos/base-zero/movimentacoes`.
+6. "Distribui pelas metas" → `POST /orcamentos/base-zero/distribuir-metas`.
+7. Depois de lançar uma despesa, use `envelope` da resposta de `POST /lancamentos` para dizer quanto sobrou na categoria.
+8. "Desfaz" → `DELETE /orcamentos/base-zero/movimentacoes/{group_id}` (o `group_id` vem na resposta de cada escrita e no histórico).
+
+Sempre gere uma `Idempotency-Key` nova por intenção do usuário (ex.: ID da mensagem do WhatsApp) e reenvie a MESMA chave só em retentativas. Mesma chave com corpo diferente ⇒ `409 idempotency_key_conflict`.
+
+#### GET /api/v1/orcamentos/base-zero
+
+Escopo `budgets:read`. Query: `month` (`YYYY-MM`). Modo clássico ⇒ `200 { "mode": "classic", "start_month": null, "message" }`. No modo base zero:
+
+```json
+{
+  "mode": "zero_based", "start_month": "2027-01", "month": "2027-03", "current_month": "2027-03",
+  "is_historical": false,
+  "ready_to_assign_cents": 120000, "ready_to_assign": "1200.00", "over_assigned": false,
+  "breakdown": { "opening_cents": 50000, "income_cents": 900000, "net_off_budget_cents": -10000,
+                 "allocated_cents": 800000, "overspent_prior_cents": 15000, "uncategorized_cents": 5000 },
+  "totals": { "carry_cents": 0, "assigned_cents": 300000, "spent_cents": 180000, "available_cents": 140000 },
+  "categories": [
+    { "category": { "id": "…", "name": "Mercado" }, "carry_cents": 2000, "assigned_cents": 60000,
+      "spent_cents": 45000, "available_cents": 17000, "available": "170.00",
+      "target_cents": 60000, "status": "funded", "archived": false }
+  ]
+}
+```
+
+`status`: `overspent` (disponível < 0), `funded`/`underfunded` (alocado ≥/< meta), `ok` (sem meta). `RTA = opening + receitas + net_off_budget − alocado − excesso dos meses anteriores − sem categoria do mês`. `opening` = saldo das contas do orçamento antes do mês de início (sempre recalculado: conta nova entra com o saldo inicial). Mês passado (`is_historical: true`) mostra o estado "como era" naquele mês (só alocações até ele). `over_assigned: true` ⇒ alocou mais do que tinha (RTA negativo): sugira retirar de alguma categoria.
+
+#### POST /api/v1/orcamentos/base-zero/ativar
+
+Escopo `budgets:write` + dono. Corpo: `{ "start_month"?: "YYYY-MM" }` (padrão: mês atual; até 36 meses atrás). Idempotente (já ativo ⇒ `already_active: true`, início não muda — desative antes para trocar). Resposta: `{ activated, already_active, reused_allocation_count, unbudgeted_spent_cents, state }` (`state` = mesmo objeto do GET). Erros: `403 owner_required`, `409 card_reconciliation_pending` (com `pending_cards: [{ account: { id, name }, previous_balance_cents, balance_adjustment_cents, new_balance_cents, open_total_cents }]`), `422 month_out_of_range`.
+
+#### POST /api/v1/orcamentos/base-zero/desativar
+
+Escopo `budgets:write` + dono. Volta ao modo clássico; as alocações ficam no histórico (reativar com início igual/anterior volta a contá-las). Resposta: `{ deactivated, mode: "classic" }`.
+
+#### POST /api/v1/orcamentos/base-zero/alocacoes
+
+Escopo `budgets:write`. **`Idempotency-Key` obrigatória em `assign`/`unassign`** (header ou `idempotency_key`). Corpo:
+
+```json
+{ "operation": "assign", "category": "Mercado", "amount": "600.00", "month"?: "2027-03", "note"?: "…" }
+```
+
+`assign` soma; `unassign` retira (recusa se a categoria ficaria negativa em algum mês daí em diante); `set` define o alocado do mês (aceita 0; dispensa a chave — repetir dá diferença 0). Resposta `201` (ou `200` em repetição/sem mudança): `{ changed, idempotent_replay, group_id, delta_cents, month, category: { id, name, carry_cents, assigned_cents, spent_cents, available_cents, available }, ready_to_assign_cents, ready_to_assign, over_assigned }`. Erros: `422 insufficient_category_balance` (+ `available_cents` = quanto dá para retirar), `422 category_not_root`, `422 category_not_expense`, `422 category_not_found`, `409 zero_based_disabled`, `409 idempotency_key_conflict`.
+
+#### POST /api/v1/orcamentos/base-zero/movimentacoes
+
+Escopo `budgets:write`. **`Idempotency-Key` obrigatória.** Corpo: `{ "from_category": "Lazer", "to_category": "Mercado", "amount": "100.00", "month"?: "YYYY-MM", "allow_negative"?: false, "note"?: "…" }` (ou `from_category_id`/`to_category_id`). Origem sem saldo ⇒ `422 insufficient_category_balance` com `available_cents`; `allow_negative: true` força (só com confirmação explícita do usuário). Mesma categoria ⇒ `422 same_category`. Resposta `201`: `{ changed, idempotent_replay, group_id, month, amount_cents, amount, from: {…}, to: {…}, ready_to_assign_cents }`.
+
+#### GET /api/v1/orcamentos/base-zero/movimentacoes
+
+Escopo `budgets:read`. Query: `month`, `limit` (1–100, padrão 20). Histórico de operações (atribuições, movimentações, distribuições e estornos), por `group_id`, mais recentes primeiro: `{ data: [{ group_id, kind, month, created_at, created_by_user_id, note, reversed, legs: [{ id, category, amount_cents, kind }] }], count }`.
+
+#### DELETE /api/v1/orcamentos/base-zero/movimentacoes/{group_id}
+
+Escopo `budgets:write`. Desfaz qualquer operação do histórico inserindo as linhas inversas (nada é apagado). Idempotente: já desfeita ⇒ `200 { reversed: false }`. Se a categoria que recebeu o dinheiro já gastou ⇒ `422 insufficient_category_balance`; `?allow_negative=true` força. `404 not_found` se o grupo não existe. Resposta: `{ reversed, group }`.
+
+#### POST /api/v1/orcamentos/base-zero/distribuir-metas
+
+Escopo `budgets:write`. Corpo: `{ "month"?: "YYYY-MM" }`. Para cada categoria com meta no mês, em ordem alfabética, atribui o que falta até a meta, limitado pelo RTA. Repetir não duplica. Resposta (`201` se alocou algo): `{ group_id, month, filled: [{ category, target_cents, amount_cents }], unfunded: [{ category, missing_cents }], ready_to_assign_cents }`.
+
+#### Interações com outras rotas (modo base zero)
+
+- `POST /lancamentos` continua devolvendo `budget` (clássico) e passa a devolver também `envelope: { category, available_cents, available, month }` (ou `null` no modo clássico / sem categoria / conta fora do orçamento).
+- `POST /lancamentos` e `PATCH /lancamentos/{id}`: receita com categoria de despesa (ou o contrário) ⇒ recusada (`422 category_not_found` no POST, `422 category_kind_mismatch` no PATCH).
+- `PATCH /categorias/{id}` trocando `parent_id` de categoria com alocações (ou cujo pai antigo/novo tem alocações) ⇒ `409 category_has_allocations`.
+- `DELETE /categorias/{id}` (arquivar): disponível ≠ 0 ⇒ `409 category_has_balance` (+ `available_cents`; mova o saldo antes); categoria que já recebeu alocações ⇒ `409 category_has_allocations`.
+- `PATCH /contas/{id}` mudando `type` entre dentro/fora do orçamento ⇒ `409 account_type_changes_budget`.
+- `POST /faturas/ativar` depois do modo ativo: o ajuste de saldo do cartão entra no `opening` (o RTA muda pelo `balance_adjustment_cents`). Por isso a ativação do base zero exige reconciliar os cartões antes.
 
 ---
 

@@ -1,7 +1,13 @@
 import 'server-only';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
-import { financialAccounts } from '@/server/db/schema';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { bills, cardInvoices, financialAccounts } from '@/server/db/schema';
+import { CardInvoiceError } from './cardInvoiceCore';
 import type { WalletContext } from './context';
+import {
+  getWalletBudgetMode,
+  isInBudgetAccountType,
+  ZeroBasedError,
+} from './zeroBasedCore';
 
 /**
  * CRUD de "Contas/Cartões" (§2.2 `financial_accounts`, §3 do plano — T2.2).
@@ -58,36 +64,51 @@ interface BalanceRow {
 }
 
 /**
- * Saldo calculado de cada conta da carteira (uma query, todas as contas).
- * Convenção de transferências: dentro de um par (`transfer_group_id`), a
- * perna de id lexicograficamente MENOR é a saída (débito) e a de id MAIOR é
- * a entrada (crédito) — ver `dal/transactions.ts` `createTransfer`, que gera
- * os dois ids já nessa ordem antes de inserir. Sem isso não haveria como
- * distinguir débito/crédito de `type='transfer'` sem alterar o schema (fora
- * de escopo desta tarefa).
+ * Lançamentos não excluídos da carteira com o efeito COM SINAL no saldo da
+ * conta (`signed_cents`): receita +, despesa −, transferência − na perna de
+ * saída e + na de entrada. Colunas: `id, account_id, category_id, type,
+ * amount_cents, occurred_on, transfer_group_id, signed_cents`.
+ *
+ * Fonte ÚNICA da convenção de direção das transferências (usada pelo saldo
+ * abaixo e pelo orçamento base zero em `dal/zeroBased.ts` — não duplicar):
+ * dentro de um par (`transfer_group_id`), a perna de id lexicograficamente
+ * MENOR é a saída (débito) e a de id MAIOR é a entrada (crédito) — ver
+ * `dal/transactions.ts` `createTransfer`, que gera os dois ids já nessa ordem
+ * antes de inserir. Sem isso não haveria como distinguir débito/crédito de
+ * `type='transfer'` sem alterar o schema.
+ *
+ * Usar como subconsulta/CTE e filtrar data/conta FORA dela: o
+ * `row_number()` precisa enxergar as duas pernas do par.
  */
+export function signedTransactionLegsSql(walletId: string): SQL {
+  return sql`
+    select
+      t.id,
+      t.account_id,
+      t.category_id,
+      t.type,
+      t.amount_cents,
+      t.occurred_on,
+      t.transfer_group_id,
+      case
+        when t.type = 'income' then t.amount_cents
+        when t.type = 'expense' then -t.amount_cents
+        when row_number() over (partition by t.transfer_group_id order by t.id asc) = 1
+          then -t.amount_cents
+        else t.amount_cents
+      end as signed_cents
+    from transactions t
+    where t.wallet_id = ${walletId} and t.deleted_at is null
+  `;
+}
+
+/** Saldo calculado de cada conta da carteira (uma query, todas as contas). */
 async function selectBalances(ctx: WalletContext): Promise<Map<string, number>> {
   const result = (await ctx.db.execute(sql`
-    with legs as (
-      select
-        t.account_id,
-        t.amount_cents,
-        t.type,
-        row_number() over (partition by t.transfer_group_id order by t.id asc) as leg_order
-      from transactions t
-      where t.wallet_id = ${ctx.walletId} and t.deleted_at is null
-    )
+    with legs as (${signedTransactionLegsSql(ctx.walletId)})
     select
       fa.id as "accountId",
-      fa.initial_balance_cents + coalesce(sum(
-        case
-          when legs.type = 'income' then legs.amount_cents
-          when legs.type = 'expense' then -legs.amount_cents
-          when legs.type = 'transfer' and legs.leg_order = 1 then -legs.amount_cents
-          when legs.type = 'transfer' then legs.amount_cents
-          else 0
-        end
-      ), 0) as "balanceCents"
+      fa.initial_balance_cents + coalesce(sum(legs.signed_cents), 0) as "balanceCents"
     from financial_accounts fa
     left join legs on legs.account_id = fa.id
     where fa.wallet_id = ${ctx.walletId}
@@ -185,7 +206,16 @@ export async function createAccount(
   });
 }
 
-/** Atualiza campos de uma conta da carteira. Lança se a conta não existir/for de outra carteira. */
+/**
+ * Atualiza campos de uma conta da carteira. Lança se a conta não existir/for
+ * de outra carteira.
+ *
+ * Cartão com ciclo de fatura ativo (`card_invoices_started_on`): mudar
+ * `closingDay`/`dueDay`/`type` só vale para a PRÓXIMA fatura criada (a aberta
+ * mantém o `closing_date` já gravado — ver `nextInvoiceCycle`). Recusado com
+ * 409 se houver fatura fechada aguardando pagamento, e não é possível apagar
+ * o dia de fechamento/vencimento enquanto o ciclo estiver ativo.
+ */
 export async function updateAccount(
   ctx: WalletContext,
   accountId: string,
@@ -199,6 +229,60 @@ export async function updateAccount(
       .limit(1);
     if (!current) throw new Error('Conta não encontrada.');
 
+    // Orçamento base zero: trocar o tipo entre "dentro" e "fora" do
+    // orçamento mudaria o RTA retroativamente (todo o histórico da conta
+    // entraria/sairia da conta) — bloqueado enquanto o modo estiver ativo.
+    if (
+      patch.type !== undefined &&
+      isInBudgetAccountType(patch.type) !== isInBudgetAccountType(current.type)
+    ) {
+      const txCtx: WalletContext = { ...ctx, db: tx };
+      if ((await getWalletBudgetMode(txCtx)).mode === 'zero_based') {
+        throw new ZeroBasedError(
+          409,
+          'account_type_changes_budget',
+          'Com o orçamento base zero ativo, não é possível mudar o tipo da conta entre "dentro do orçamento" (corrente, poupança, dinheiro, cartão, outros) e "fora" (investimento, vale): isso alteraria o valor a distribuir retroativamente. Crie uma conta nova do tipo desejado e transfira o saldo.',
+        );
+      }
+    }
+
+    const cycleChanged =
+      (patch.closingDay !== undefined && patch.closingDay !== current.closingDay) ||
+      (patch.dueDay !== undefined && patch.dueDay !== current.dueDay) ||
+      (patch.type !== undefined && patch.type !== current.type);
+    if (current.cardInvoicesStartedOn && cycleChanged) {
+      if (patch.closingDay === null || patch.dueDay === null) {
+        throw new CardInvoiceError(
+          409,
+          'card_cycle_active',
+          'O cartão tem o ciclo de fatura ativo: o dia de fechamento e o de vencimento não podem ser removidos.',
+        );
+      }
+      const [pending] = await tx
+        .select({ id: cardInvoices.id })
+        .from(cardInvoices)
+        .innerJoin(
+          bills,
+          and(eq(bills.cardInvoiceId, cardInvoices.id), eq(bills.walletId, cardInvoices.walletId)),
+        )
+        .where(
+          and(
+            eq(cardInvoices.walletId, ctx.walletId),
+            eq(cardInvoices.accountId, accountId),
+            eq(cardInvoices.status, 'closed'),
+            eq(bills.status, 'pending'),
+          ),
+        )
+        .limit(1);
+      if (pending) {
+        throw new CardInvoiceError(
+          409,
+          'closed_invoice_pending',
+          'Há uma fatura fechada aguardando pagamento. Pague (ou reabra) a fatura antes de mudar o ciclo do cartão.',
+        );
+      }
+    }
+
     if (patch.isDefault === true && !current.isDefault) {
       await tx
         .update(financialAccounts)
@@ -208,9 +292,14 @@ export async function updateAccount(
         );
     }
 
+    // Deixou de ser cartão: desliga o ciclo de fatura (zera o corte), senão a
+    // fatura aberta seguiria fechando sozinha no cron. Opção mais simples que
+    // recusar a troca; fatura fechada pendente já bloqueia acima (409).
+    const leavesCreditCard =
+      patch.type !== undefined && patch.type !== 'credit_card' && current.type === 'credit_card';
     const [row] = await tx
       .update(financialAccounts)
-      .set(patch)
+      .set(leavesCreditCard ? { ...patch, cardInvoicesStartedOn: null } : patch)
       .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
       .returning();
     if (!row) throw new Error('Conta não encontrada.');
