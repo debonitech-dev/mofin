@@ -5,9 +5,6 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
-const DISMISS_KEY = "mofin-install-dismissed-at";
-const DISMISS_DAYS = 14;
-
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -20,40 +17,21 @@ function isStandalone() {
   );
 }
 
-function wasDismissedRecently() {
-  try {
-    const raw = localStorage.getItem(DISMISS_KEY);
-    if (!raw) return false;
-    const days = (Date.now() - Number(raw)) / (1000 * 60 * 60 * 24);
-    return days < DISMISS_DAYS;
-  } catch {
-    return false;
-  }
-}
-
-function dismiss(onDismiss: () => void) {
-  try {
-    localStorage.setItem(DISMISS_KEY, String(Date.now()));
-  } catch {
-    // armazenamento indisponível (modo privado); banner volta na próxima visita
-  }
-  onDismiss();
-}
-
 /**
  * Sugere instalar o app quando ele ainda não está instalado: Android/Chrome
  * tem prompt nativo via `beforeinstallprompt`; iOS Safari não dispara esse
  * evento (nunca disparou, em nenhuma versão), então mostramos instruções
  * manuais (Compartilhar → Adicionar à Tela de Início). Não aparece se o app
- * já roda em modo standalone (já instalado) ou se o usuário dispensou há
- * menos de 14 dias.
+ * já roda em modo standalone (já instalado). Dispensar só esconde o banner
+ * desta visita — ele volta toda vez que o app é aberto de novo, até a
+ * pessoa realmente instalar.
  */
 /** Roda só no cliente (lazy init do useState, nunca em efeito): decide iOS
  *  sem esperar um ciclo de render extra, já que iOS não tem evento algum
  *  para escutar (diferente do Android, que dispara `beforeinstallprompt`). */
 function initialPlatform(): "ios" | null {
   if (typeof window === "undefined") return null;
-  if (isStandalone() || wasDismissedRecently()) return null;
+  if (isStandalone()) return null;
   return /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios" : null;
 }
 
@@ -62,7 +40,7 @@ export function InstallPrompt() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
-    if (isStandalone() || wasDismissedRecently()) return;
+    if (isStandalone()) return;
 
     function onBeforeInstallPrompt(event: Event) {
       event.preventDefault();
@@ -86,7 +64,7 @@ export function InstallPrompt() {
     }
   }
 
-  const hide = () => dismiss(() => setPlatform(null));
+  const hide = () => setPlatform(null);
 
   return (
     <div className="fixed inset-x-0 bottom-20 z-50 flex justify-center px-4 md:bottom-4 md:safe-bottom">

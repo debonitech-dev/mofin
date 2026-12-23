@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { urlBase64ToUint8Array, waitForServiceWorkerRegistration } from "@/lib/push-client";
 import {
   listPushSubscriptionsAction,
   removePushDeviceAction,
@@ -36,24 +37,6 @@ type Support =
 
 const dateFormat = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: "America/Sao_Paulo" });
 
-function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
-  const raw = atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = new Uint8Array(new ArrayBuffer(raw.length));
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-}
-
-/** Service worker só é registrado em produção (ver `SerwistProvider` em `app/layout.tsx`). */
-async function waitForRegistration(timeoutMs: number): Promise<ServiceWorkerRegistration | null> {
-  const existing = await navigator.serviceWorker.getRegistration();
-  if (existing) return existing;
-  return Promise.race([
-    navigator.serviceWorker.ready,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-  ]);
-}
-
 export function NotificationsSection() {
   const [support, setSupport] = useState<Support>({ state: "checking" });
   const [permission, setPermission] = useState<NotificationPermission>("default");
@@ -81,7 +64,7 @@ export function NotificationsSection() {
       } else if (!VAPID_PUBLIC_KEY) {
         nextSupport = { state: "not_configured" };
       } else {
-        registration = await waitForRegistration(4000);
+        registration = await waitForServiceWorkerRegistration(4000);
         nextSupport = registration ? { state: "ready", registration } : { state: "no_service_worker" };
       }
       try {
