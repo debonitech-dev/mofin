@@ -135,7 +135,7 @@ describe('schema / createAdditionalWallet', () => {
     const [diego] = await db.select().from(users).where(eq(users.id, home.diegoId));
     expect(diego!.walletId).toBe(home.walletId);
     expect(diego!.role).toBe('owner');
-    expect((await db.select().from(categories).where(eq(categories.walletId, condoId))).length).toBe(16);
+    expect((await db.select().from(categories).where(eq(categories.walletId, condoId))).length).toBe(22);
     expect(await db.select().from(financialAccounts).where(eq(financialAccounts.walletId, condoId))).toMatchObject([
       { name: 'Carteira', isDefault: true },
     ]);

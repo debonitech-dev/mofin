@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { users, wallets } from '@/server/db/schema';
 import { createAccount } from '@/server/dal/accounts';
+import { createCategory } from '@/server/dal/categories';
 import { createTestWalletContext, registerSessionUserResolver } from '@/server/dal/context';
 import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
 import { buildFormData } from '../helpers/action-context';
@@ -16,6 +17,7 @@ let userId: string;
 let walletId: string;
 let accountAId: string;
 let accountBId: string;
+let incomeCategoryId: string;
 
 beforeAll(async () => {
   process.env.API_KEY_PEPPER = 'test-pepper';
@@ -31,6 +33,7 @@ beforeAll(async () => {
   const ctx = createTestWalletContext({ db: testDb, walletId, userId });
   accountAId = (await createAccount(ctx, { name: 'Conta A', type: 'checking' })).id;
   accountBId = (await createAccount(ctx, { name: 'Conta B', type: 'savings' })).id;
+  incomeCategoryId = (await createCategory(ctx, { name: 'Salário', kind: 'income' })).id;
 }, 60_000);
 
 describe('server/actions/transactions — lançamentos', () => {
@@ -114,6 +117,21 @@ describe('server/actions/transactions — lançamentos', () => {
     expect(notFound.status).toBe('error');
   });
 
+  it('createTransactionAction: receita sem categoria é recusada', async () => {
+    const { createTransactionAction } = await import('@/server/actions/transactions');
+    const result = await createTransactionAction(
+      { status: 'idle' },
+      buildFormData({
+        type: 'income',
+        amount: '100,00',
+        description: 'Sem origem',
+        occurredOn: '2030-01-08',
+        accountId: accountAId,
+      }),
+    );
+    expect(result).toMatchObject({ status: 'error', message: 'Escolha a origem da receita (categoria).' });
+  });
+
   it('deleteTransactionAction: id inválido, inexistente e sucesso', async () => {
     const { createTransactionAction, deleteTransactionAction } = await import('@/server/actions/transactions');
     expect(await deleteTransactionAction('not-a-uuid')).toMatchObject({ ok: false });
@@ -127,6 +145,7 @@ describe('server/actions/transactions — lançamentos', () => {
         description: 'Para excluir',
         occurredOn: '2030-01-07',
         accountId: accountAId,
+        categoryId: incomeCategoryId,
       }),
     );
     const id = (created as { id: string }).id;

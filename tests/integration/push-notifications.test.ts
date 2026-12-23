@@ -1,7 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bills, financialAccounts, pushSubscriptions, transactions, users, wallets } from '@/server/db/schema';
+import { bills, categories, financialAccounts, pushSubscriptions, transactions, users, wallets } from '@/server/db/schema';
 import { InMemoryRateLimiter } from '@/server/security/ratelimit';
 import { buildFormData } from '../helpers/action-context';
 import { createMigratedTestDb, type TestDb } from '../helpers/pglite-db';
@@ -40,7 +40,7 @@ const lancamentoRoute = await import('@/app/api/v1/lancamentos/[id]/route');
 const billRoute = await import('@/app/api/v1/bills/[id]/route');
 const cronRoute = await import('@/app/api/cron/recorrentes/route');
 
-const w = { walletId: '', ownerId: '', memberId: '', accountId: '', otherAccountId: '' };
+const w = { walletId: '', ownerId: '', memberId: '', accountId: '', otherAccountId: '', incomeCategoryId: '' };
 const w2 = { walletId: '', ownerId: '', accountId: '' };
 let apiKey = '';
 
@@ -85,6 +85,11 @@ beforeAll(async () => {
     .returning();
   w.accountId = acc!.id;
   w.otherAccountId = acc2!.id;
+  const [incomeCat] = await testDb
+    .insert(categories)
+    .values({ walletId: w.walletId, name: 'Freela', nameNormalized: 'freela', kind: 'income' })
+    .returning();
+  w.incomeCategoryId = incomeCat!.id;
 
   const [wallet2] = await testDb.insert(wallets).values({ name: 'Outra carteira push' }).returning();
   w2.walletId = wallet2!.id;
@@ -499,7 +504,7 @@ describe('pontos de entrada', () => {
 
     const created = await createTransactionAction(
       { status: 'idle' },
-      buildFormData({ type: 'income', amount: '100,00', description: 'Freela', occurredOn: '2030-04-01', accountId: w.accountId }),
+      buildFormData({ type: 'income', amount: '100,00', description: 'Freela', occurredOn: '2030-04-01', accountId: w.accountId, categoryId: w.incomeCategoryId }),
     );
     expect(created.status).toBe('ok');
 

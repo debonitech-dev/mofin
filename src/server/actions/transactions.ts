@@ -49,7 +49,7 @@ function parseAmount(raw: FormDataEntryValue | null): number {
   return value;
 }
 
-const entrySchema = z.object({
+const entryObjectSchema = z.object({
   type: z.enum(['expense', 'income']),
   amount: z.string().trim().min(1, 'Informe o valor.'),
   description: z
@@ -63,6 +63,19 @@ const entrySchema = z.object({
   categoryId: optionalUuid,
   notes: z.string().trim().max(500).optional(),
 });
+
+/**
+ * Receita sempre precisa de uma origem (categoria) — "Outros" cobre o caso
+ * genérico, então não há motivo para ficar sem categoria. Despesa continua
+ * podendo ficar "A revisar" (sem categoria), como já era.
+ */
+function requireCategoryForIncome(data: { type: 'expense' | 'income'; categoryId?: string }, ctx: z.RefinementCtx) {
+  if (data.type === 'income' && !data.categoryId) {
+    ctx.addIssue({ code: 'custom', path: ['categoryId'], message: 'Escolha a origem da receita (categoria).' });
+  }
+}
+
+const entrySchema = entryObjectSchema.superRefine(requireCategoryForIncome);
 
 export type TransactionFormState =
   | { status: 'idle' }
@@ -154,7 +167,7 @@ export async function mergeTransactionAction(
   return { ok: true };
 }
 
-const updateEntrySchema = entrySchema.extend({ id: z.uuid() });
+const updateEntrySchema = entryObjectSchema.extend({ id: z.uuid() }).superRefine(requireCategoryForIncome);
 
 export async function updateTransactionAction(
   _prev: TransactionFormState,

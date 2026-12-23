@@ -264,14 +264,21 @@ function EntryForm({
       </div>
 
       <div className="space-y-1">
-        <Label htmlFor="categoryId">Categoria</Label>
+        <Label htmlFor="categoryId">{type === 'income' ? 'Origem da receita' : 'Categoria'}</Label>
         <select
           id="categoryId"
           name="categoryId"
+          required={type === 'income'}
           defaultValue={defaultValues?.categoryId ?? ''}
           className="h-8 w-full rounded-xl border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
         >
-          <option value="">A revisar (sem categoria)</option>
+          {type === 'income' ? (
+            <option value="" disabled>
+              Selecione a origem
+            </option>
+          ) : (
+            <option value="">A revisar (sem categoria)</option>
+          )}
           {visibleCategories.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}

@@ -280,7 +280,7 @@ describe('seed de categorias padrão', () => {
     const rows = await db.select().from(categories).where(eq(categories.walletId, f.walletId));
     expect(rows).toHaveLength(DEFAULT_CATEGORIES.length);
     expect(rows.filter((c) => c.kind === 'expense')).toHaveLength(12);
-    expect(rows.filter((c) => c.kind === 'income')).toHaveLength(4);
+    expect(rows.filter((c) => c.kind === 'income')).toHaveLength(10);
     expect(rows.filter((c) => c.isSystem).map((c) => `${c.kind}:${c.name}`).sort()).toEqual([
       'expense:A revisar',
       'expense:Outros',

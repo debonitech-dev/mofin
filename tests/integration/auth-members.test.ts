@@ -55,7 +55,7 @@ describe('bootstrap da 1ª carteira', () => {
     const { owner, ctx } = await bootstrap();
     const [u] = await db.select().from(users).where(eq(users.id, owner.id));
     expect(u!.role).toBe('owner');
-    expect((await db.select().from(categories).where(eq(categories.walletId, ctx.walletId))).length).toBe(16);
+    expect((await db.select().from(categories).where(eq(categories.walletId, ctx.walletId))).length).toBe(22);
     const accounts = await db.select().from(financialAccounts).where(eq(financialAccounts.walletId, ctx.walletId));
     expect(accounts).toMatchObject([{ name: 'Carteira', isDefault: true }]);
 

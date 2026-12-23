@@ -26,6 +26,12 @@ export const DEFAULT_CATEGORIES: ReadonlyArray<{
   { name: 'Salário', kind: 'income', isSystem: false },
   { name: 'Freelance', kind: 'income', isSystem: false },
   { name: 'Rendimentos', kind: 'income', isSystem: false },
+  { name: 'Bônus / 13º salário', kind: 'income', isSystem: false },
+  { name: 'Aluguel recebido', kind: 'income', isSystem: false },
+  { name: 'Reembolso', kind: 'income', isSystem: false },
+  { name: 'Presente / doação', kind: 'income', isSystem: false },
+  { name: 'Vendas', kind: 'income', isSystem: false },
+  { name: 'Cashback', kind: 'income', isSystem: false },
   { name: 'Outros', kind: 'income', isSystem: true },
 ];
 
