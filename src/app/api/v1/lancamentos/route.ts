@@ -3,6 +3,8 @@ import { apiError, apiSuccess } from '@/server/api/respond';
 import {
   MAX_BODY_BYTES,
   createLancamentoSchema,
+  decodeLancamentosCursor,
+  encodeLancamentosCursor,
   idempotencyKeySchema,
   isOccurredOnInRange,
   listLancamentosQuerySchema,
@@ -168,8 +170,11 @@ export const POST = apiRoute('v1.lancamentos.create', 'transactions:write', asyn
 });
 
 /**
- * GET /api/v1/lancamentos?from&to&limit&type&category|category_id&account_id
- * (escopo transactions:read). Mais recentes primeiro; limit 1–100 (padrão 20).
+ * GET /api/v1/lancamentos?from&to&limit&type&category|category_id&account_id&source&needs_review&cursor
+ * (escopo transactions:read). Mais recentes primeiro (`occurred_on`,
+ * `created_at`, `id` decrescentes); limit 1–100 (padrão 20). `next_cursor`
+ * (opaco) continua a lista sem pular nem repetir itens; `null` na última página.
+ * `needs_review=true` ⇒ importados do banco (Open Finance) ainda sem categoria.
  */
 export const GET = apiRoute('v1.lancamentos.list', 'transactions:read', async (request, auth) => {
   const parsed = listLancamentosQuerySchema.safeParse(searchParamsToObject(request.nextUrl.searchParams));
@@ -178,18 +183,27 @@ export const GET = apiRoute('v1.lancamentos.list', 'transactions:read', async (r
   if (q.category && q.category_id) {
     return apiError(400, 'invalid_request', 'Informe category OU category_id, não ambos.');
   }
+  const cursor = q.cursor ? decodeLancamentosCursor(q.cursor) : undefined;
+  if (cursor === null) return apiError(400, 'invalid_cursor', 'cursor inválido: use o next_cursor da página anterior.');
 
   // Por nome: casa por name_normalized (pode existir em despesa e receita).
   const categoryIds = q.category_id ? [q.category_id] : q.category ? await findCategoryIdsByName(auth.ctx, q.category) : undefined;
-  if (categoryIds && categoryIds.length === 0) return apiSuccess({ data: [], count: 0 });
+  if (categoryIds && categoryIds.length === 0) return apiSuccess({ data: [], count: 0, next_cursor: null });
 
-  const rows = await listApiTransactions(auth.ctx, {
+  const { rows, nextCursor } = await listApiTransactions(auth.ctx, {
     from: q.from,
     to: q.to,
     limit: q.limit,
     type: q.type,
     categoryIds,
     accountId: q.account_id,
+    source: q.source,
+    needsReview: q.needs_review,
+    cursor,
   });
-  return apiSuccess({ data: rows.map(serializeTransaction), count: rows.length });
+  return apiSuccess({
+    data: rows.map(serializeTransaction),
+    count: rows.length,
+    next_cursor: nextCursor ? encodeLancamentosCursor(nextCursor) : null,
+  });
 });

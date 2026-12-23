@@ -119,6 +119,9 @@ Nota: em `POST /lancamentos`, o erro `account_not_found` responde HTTP 422 com o
 | `notifications:write` | `GET/PATCH /notificacoes` (liga/desliga notificações push de um membro) |
 | `invoices:read` | `GET /faturas`, `GET /faturas/atual`, `GET /faturas/{id}` |
 | `invoices:write` | `POST /faturas/fechar`, `POST /faturas/reabrir`, `POST /faturas/pagar` (+ `transactions:write`), `POST /faturas/ativar` (+ `accounts:write`) |
+| `sync:write` | `POST /sync` (importa o extrato das contas conectadas via Open Finance — ver [Open Finance (Pluggy)](#open-finance-pluggy)) |
+
+**Chave do Muse já existente:** `sync:write` não foi adicionado automaticamente a nenhuma chave. Antes de o Muse chamar `POST /sync`, o dono da carteira precisa editar a chave atual do Muse em Configurações → Chaves de API e marcar "Sincronizar contas conectadas via Open Finance" (atualização de escopos — `updateApiKeyScopes` —, sem trocar a chave). Sem isso, `POST /sync` responde `403 forbidden`.
 
 Toda chave ativa com `bills:read`/`bills:write` ganhou `invoices:read`/`invoices:write` na migração 0017.
 
@@ -128,12 +131,14 @@ Chaves criadas antes de dívidas existirem já têm acesso: toda chave ativa com
 
 ### Paginação
 
-Não há cursor. Use `limit` para restringir o número de itens:
+`limit` restringe o número de itens:
 
-| Rota | `limit` padrão | Máximo |
-|---|---|---|
-| `GET /lancamentos` | 20 | 100 |
-| `GET /pendencias` e `GET /bills` | 50 | 100 |
+| Rota | `limit` padrão | Máximo | Cursor |
+|---|---|---|---|
+| `GET /lancamentos` | 20 | 100 | sim (`cursor` / `next_cursor`) |
+| `GET /pendencias` e `GET /bills` | 50 | 100 | não |
+
+`GET /lancamentos` devolve `next_cursor` (string opaca). Para a próxima página, repita a mesma consulta com `cursor=<next_cursor>`, sem mudar os outros filtros. `next_cursor: null` = acabou. A ordem é estável (data, momento de criação e id, decrescentes), então nenhum item se repete ou some entre páginas.
 
 ### Rate limit
 
@@ -176,6 +181,9 @@ Escopo: `transactions:read`. Lista os lançamentos mais recentes primeiro.
 | `category` | string | Nome da categoria (sem diferenciar maiúsculas) |
 | `category_id` | UUID | Não combine com `category` |
 | `account_id` | UUID | Filtra por conta |
+| `source` | `manual` \| `whatsapp` \| `import_csv` \| `import_ofx` \| `recurring` \| `pluggy` | Filtra pela origem. `pluggy` = importado do banco via Open Finance |
+| `needs_review` | `true` \| `false` | `true`: só lançamentos importados do banco ainda sem categoria (`source=pluggy` e sem categoria). `false`: todo o resto |
+| `cursor` | string | `next_cursor` da página anterior (ver [Paginação](#paginação)). Cursor inválido ⇒ `400 invalid_cursor` |
 
 ```bash
 curl -s "https://<app>.vercel.app/api/v1/lancamentos?from=2026-12-01&to=2026-12-20&limit=10" \
@@ -203,9 +211,12 @@ Resposta `200`:
       "created_at": "2026-12-20T14:03:11.000Z"
     }
   ],
-  "count": 1
+  "count": 1,
+  "next_cursor": null
 }
 ```
+
+`count` é o número de itens desta página.
 
 ### POST /api/v1/lancamentos
 
@@ -1090,6 +1101,61 @@ Escopo `budgets:write`. Corpo: `{ "month"?: "YYYY-MM" }`. Para cada categoria co
 - `POST /faturas/ativar` depois do modo ativo: o ajuste de saldo do cartão entra no `opening` (o RTA muda pelo `balance_adjustment_cents`). Por isso a ativação do base zero exige reconciliar os cartões antes.
 
 ---
+
+### Open Finance (Pluggy)
+
+O usuário pode conectar uma conta corrente ou poupança do app à conta real dele no banco, pelo Pluggy Passport (credencial Pluggy própria do usuário). A conexão é feita na UI do app, não pela API. A partir daí, a conta vira **espelho do banco**: os lançamentos dela entram só pelo `POST /api/v1/sync`, como lançamentos reais **sem categoria** ("a revisar"). O Muse categoriza com o `PATCH /api/v1/lancamentos/{id}` de sempre.
+
+Em `GET /contas` e `GET /contas/{id}`, cada conta traz `provider` (`manual` \| `pluggy`), `sync_status` (`ok` \| `error` \| `login_required` \| `null`) e `last_synced_at` (ISO ou `null`).
+
+Regras de uma conta sincronizada (`provider: pluggy`; lançamentos dela com `source: pluggy`):
+
+- Criar lançamento ou transferência nela, ou mover um lançamento para ela ⇒ `409 account_synced`.
+- Nos lançamentos importados, só `category_id`, `description` e `notes` podem mudar. Valor, data e conta ⇒ `409 account_synced`.
+- `DELETE /lancamentos/{id}` funciona normalmente. O lançamento apagado **não volta** no próximo sync.
+- Ela nunca é a conta padrão. Lançamento sem `account_id` não cai nela.
+- Pagar fatura de cartão a partir dela ainda não é suportado (`409 account_synced`). Use outra conta.
+- Só entram transações já compensadas no banco (`POSTED`). Uma transação pendente entra quando compensar. Por isso o saldo do banco pode ficar alguns dias diferente do saldo do app.
+- Uma transferência entre duas contas sincronizadas aparece como duas linhas comuns (despesa numa conta, receita na outra), não como transferência. O app só marca as duas como possível par. Pergunte ao usuário antes de tratar como gasto ou receita real.
+
+#### POST /api/v1/sync
+
+Escopo: `sync:write` (ver nota em [Escopos](#escopos) para a chave do Muse já existente). Sem corpo.
+
+Importa o extrato novo de todas as contas sincronizadas **da carteira da chave**. É seguro repetir:
+
+- Uma conexão sincronizada há menos de 50 minutos, ou com sync em andamento, é pulada. Ela não entra em `synced`.
+- Uma transação já importada nunca é recriada, mesmo se o usuário a apagou.
+- Erro numa conexão (ex. login no banco expirado) não impede as outras. A conexão com erro aparece em `errors`.
+- A resposta pode levar até ~60 s se houver várias conexões lentas.
+
+```bash
+curl -s -X POST https://<app>.vercel.app/api/v1/sync \
+  -H "Authorization: Bearer $FIN_API_KEY"
+```
+
+Resposta `200`:
+
+```json
+{ "synced": 2, "created": 5, "errors": [{ "connection_id": "…", "code": "login_required" }] }
+```
+
+| Campo | Descrição |
+|---|---|
+| `synced` | Conexões sincronizadas agora. `0` = nada a fazer (já sincronizado há pouco, ou outra chamada em andamento). Não é erro |
+| `created` | Lançamentos importados nesta chamada |
+| `errors[].code` | `login_required` (o usuário precisa refazer o login do banco no app), `credentials_missing`/`credentials_invalid` (credencial Pluggy do dono da conexão ausente ou recusada), `account_not_found`, `unavailable` (Pluggy fora ou lenta; tenta de novo no próximo sync), `error` |
+
+Quando `created > 0` ou uma conexão passa a falhar, os membros recebem **uma** notificação push com o resumo (nunca uma por lançamento).
+
+**Frequência:** chame `POST /sync` a cada **~50 minutos**, não a cada 60 exatos. A janela mínima entre syncs da mesma conexão é de 50 min, então um intervalo de 60 min com atraso pode pular uma rodada. Chame também antes de responder uma pergunta sobre saldo ou extrato, se a última chamada foi há mais de 50 min. Quando não há nada a fazer, a rota responde rápido.
+
+**Checklist de onboarding (primeira conta conectada):**
+
+1. Ao notar que a carteira conectou a primeira conta ao banco (em `GET /contas`, uma conta passou a ter `"provider": "pluggy"`; ou o usuário avisou), chame `POST /sync` uma vez.
+2. Depois chame `GET /lancamentos?needs_review=true` (seguindo `next_cursor` até `null`).
+3. Ofereça ajuda proativamente para categorizar o que veio do banco ("Chegaram 23 lançamentos do banco sem categoria. Quer que eu sugira as categorias?"). Não espere o usuário perguntar.
+4. Categorize com `PATCH /lancamentos/{id}` (`category_id`). O lançamento sai de `needs_review=true` na hora.
 
 ## Verificação deste contrato
 

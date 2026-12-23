@@ -155,6 +155,30 @@ export function buildPushPayload(event: NotificationEvent, authorNames: Map<stri
             : '/contas-a-pagar';
       return { title: 'Movimentações automáticas', body: lines.join('\n'), url };
     }
+    case 'pluggy_sync_batch': {
+      // Só contadores: nada do extrato (descrição/valor) vai para o push.
+      const lines: string[] = [];
+      if (event.createdCount > 0) {
+        lines.push(
+          event.createdCount === 1
+            ? '1 lançamento importado do banco para revisar'
+            : `${event.createdCount} lançamentos importados do banco para revisar`,
+        );
+      }
+      if (event.errorCount > 0) {
+        lines.push(
+          event.errorCount === 1
+            ? '1 conexão com o banco precisa de atenção'
+            : `${event.errorCount} conexões com o banco precisam de atenção`,
+        );
+      }
+      if (lines.length === 0) return null;
+      return {
+        title: 'Extrato do banco',
+        body: lines.join('\n'),
+        url: event.createdCount > 0 ? '/lancamentos' : '/contas',
+      };
+    }
   }
 }
 
@@ -164,6 +188,8 @@ export function buildPushPayload(event: NotificationEvent, authorNames: Map<stri
  *   (`bill_paid.paidTransactionId`) é descartado — fica só a baixa (a
  *   supressão em `markBillStatus` já evita isso; aqui é a segunda trava);
  * - vários `recurring_batch` da mesma carteira viram um só (somando);
+ * - idem `pluggy_sync_batch` (uma chamada de /sync registra no máximo um,
+ *   mas o agrupamento é a segunda trava contra push por lançamento);
  * - `card_invoice_closed` repetido para a mesma fatura vira um só.
  */
 export function dedupeNotificationEvents(events: readonly NotificationEvent[]): NotificationEvent[] {
@@ -171,6 +197,7 @@ export function dedupeNotificationEvents(events: readonly NotificationEvent[]): 
     events.flatMap((e) => (e.kind === 'bill_paid' ? [`${e.walletId}:${e.paidTransactionId}`] : [])),
   );
   const batches = new Map<string, Extract<NotificationEvent, { kind: 'recurring_batch' }>>();
+  const syncBatches = new Map<string, Extract<NotificationEvent, { kind: 'pluggy_sync_batch' }>>();
   const closedInvoices = new Set<string>();
   const result: NotificationEvent[] = [];
   for (const event of events) {
@@ -198,6 +225,18 @@ export function dedupeNotificationEvents(events: readonly NotificationEvent[]): 
       }
       const copy = { ...event };
       batches.set(event.walletId, copy);
+      result.push(copy);
+      continue;
+    }
+    if (event.kind === 'pluggy_sync_batch') {
+      const existing = syncBatches.get(event.walletId);
+      if (existing) {
+        existing.createdCount += event.createdCount;
+        existing.errorCount += event.errorCount;
+        continue;
+      }
+      const copy = { ...event };
+      syncBatches.set(event.walletId, copy);
       result.push(copy);
       continue;
     }
@@ -275,7 +314,11 @@ export async function flushNotificationEvents(sink: { db?: Database; events?: No
 
     const events = dedupeNotificationEvents(pending);
     const actorIds = [
-      ...new Set(events.flatMap((e) => (e.kind === 'recurring_batch' || !e.actorId ? [] : [e.actorId]))),
+      ...new Set(
+        events.flatMap((e) =>
+          e.kind === 'recurring_batch' || e.kind === 'pluggy_sync_batch' || !e.actorId ? [] : [e.actorId],
+        ),
+      ),
     ];
     const authorNames = await getUserDisplayNames(db, actorIds);
 

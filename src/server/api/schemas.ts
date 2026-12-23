@@ -181,8 +181,48 @@ export const listLancamentosQuerySchema = z
     category: z.string().trim().min(1).max(80).optional(),
     category_id: z.uuid().optional(),
     account_id: z.uuid().optional(),
+    /** Origem do lançamento (ex. `pluggy` = importado do banco via Open Finance). */
+    source: z.enum(['manual', 'whatsapp', 'import_csv', 'import_ofx', 'recurring', 'pluggy']).optional(),
+    /** `true` ⇒ só importados do banco sem categoria (`source='pluggy' AND category_id IS NULL`). */
+    needs_review: z
+      .enum(['true', 'false'], { message: 'needs_review deve ser true ou false.' })
+      .transform((v) => v === 'true')
+      .optional(),
+    /** Opaco: `next_cursor` da página anterior. */
+    cursor: z.string().trim().min(1).max(200).optional(),
   })
   .strict();
+
+/** Posição de paginação de `GET /lancamentos` (ordem `occurred_on desc, created_at desc, id desc`). */
+export interface LancamentosCursor {
+  occurredOn: string;
+  /** `created_at` no texto exato do Postgres (precisão de microssegundos). */
+  createdAt: string;
+  id: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function encodeLancamentosCursor(c: LancamentosCursor): string {
+  return Buffer.from(`${c.occurredOn}|${c.createdAt}|${c.id}`, 'utf8').toString('base64url');
+}
+
+/** `null` para cursor malformado. */
+export function decodeLancamentosCursor(raw: string): LancamentosCursor | null {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(raw, 'base64url').toString('utf8');
+  } catch {
+    return null;
+  }
+  const parts = decoded.split('|');
+  if (parts.length !== 3) return null;
+  const [occurredOn, createdAt, id] = parts as [string, string, string];
+  if (!isValidIsoDate(occurredOn) || !UUID_RE.test(id)) return null;
+  const ts = /^(\d{4}-\d{2}-\d{2}) ([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?[+-]\d{2}(:\d{2})?$/.exec(createdAt);
+  if (!ts || !isValidIsoDate(ts[1]!)) return null;
+  return { occurredOn, createdAt, id };
+}
 
 // ---------------------------------------------------------------------------
 // GET /api/v1/resumo

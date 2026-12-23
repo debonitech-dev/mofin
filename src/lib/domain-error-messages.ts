@@ -51,6 +51,23 @@ const DOMAIN_ERROR_MESSAGES: Record<string, string> = {
   // Open Finance (Pluggy)
   account_synced:
     'Esta conta é sincronizada com o banco: os lançamentos dela vêm automaticamente. Escolha outra conta, ou edite só a categoria, a descrição e as observações de um lançamento importado.',
+  pluggy_credentials_missing:
+    'Cadastre sua credencial Pluggy (client_id e client_secret) antes de conectar uma conta.',
+  pluggy_credentials_invalid: 'A Pluggy recusou a credencial. Confira o client_id e o client_secret.',
+  pluggy_login_required: 'A conexão com o banco expirou. Refaça o login no Pluggy Connect e tente de novo.',
+  pluggy_unavailable: 'Não foi possível falar com a Pluggy agora. Tente novamente em alguns minutos.',
+  pluggy_connection_limit:
+    'Você atingiu o limite de 5 conexões do Pluggy Passport. Desvincule uma conexão antes de criar outra.',
+  pluggy_account_not_found: 'Não encontramos essa conta na Pluggy. Refaça a conexão e tente de novo.',
+  pluggy_account_unsupported: 'Só contas corrente e poupança em reais podem ser sincronizadas por enquanto.',
+  pluggy_account_already_linked: 'Esta conta (ou esta conta bancária) já está sincronizada.',
+  pluggy_account_not_linked: 'Esta conta não está sincronizada com o banco.',
+  pluggy_invalid_cutoff: 'A data de corte precisa ser entre um ano atrás e ontem.',
+  pluggy_link_blocked:
+    'Antes de confirmar, mova ou desative as recorrências e débitos automáticos desta conta e apague (ou mescle) os lançamentos depois da data de corte.',
+  pluggy_preview_stale: 'O saldo do banco mudou desde a prévia. Gere a prévia de novo e confira os valores.',
+  pluggy_sync_in_progress: 'Há uma sincronização em andamento nesta conta. Tente novamente em alguns minutos.',
+  rate_limited: 'Muitas tentativas. Tente novamente mais tarde.',
 };
 
 export const GENERIC_ACTION_ERROR_MESSAGE = 'Não foi possível concluir a operação. Tente novamente.';

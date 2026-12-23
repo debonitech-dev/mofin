@@ -8,6 +8,7 @@ import { isUniqueViolation } from './apiV1';
 import { autoPayDueBills } from './bills';
 import { closeDueCardInvoices, type CardInvoiceView } from './cardInvoices';
 import type { Database, WalletContext } from './context';
+import { accountSyncedError, PluggyError } from './pluggyCore';
 import { createTransaction } from './transactions';
 
 /**
@@ -121,13 +122,19 @@ export async function getRecurringRule(ctx: WalletContext, ruleId: string): Prom
   return row ?? null;
 }
 
+/**
+ * Conta da regra: existe na carteira e NÃO é sincronizada (Open Finance) —
+ * conta `provider='pluggy'` só recebe lançamentos pelo sync, então uma regra
+ * nela falharia (409 `account_synced`) a cada materialização.
+ */
 async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: string): Promise<void> {
   const [row] = await ctx.db
-    .select({ id: financialAccounts.id })
+    .select({ id: financialAccounts.id, provider: financialAccounts.provider })
     .from(financialAccounts)
     .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
     .limit(1);
   if (!row) throw new Error('Conta não encontrada.');
+  if (row.provider !== 'manual') throw accountSyncedError();
 }
 
 async function assertCategoryBelongsToWallet(ctx: WalletContext, categoryId: string): Promise<void> {
@@ -405,6 +412,15 @@ export async function materializeDueRecurring(
         });
         created++;
       } catch (error) {
+        // Conta da regra virou sincronizada (Open Finance — vinculada depois
+        // da regra, ou dado legado): pula SÓ esta regra, sem avançar
+        // `next_occurrence` (nenhuma ocorrência é perdida se o usuário mover
+        // a regra para uma conta manual), e segue para as demais regras,
+        // faturas e baixa automática da carteira.
+        if (error instanceof PluggyError && error.code === 'account_synced') {
+          logger.warn({ event: 'recurring_rule_skipped_synced_account', walletId: ctx.walletId });
+          break;
+        }
         if (!isUniqueViolation(error)) throw error;
       }
       occurrence = advanceOccurrence(occurrence, rule.frequency, rule.interval, rule.dayOfMonth);

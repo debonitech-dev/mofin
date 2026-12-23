@@ -1,5 +1,6 @@
 import 'server-only';
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, not, or, sql } from 'drizzle-orm';
+import type { LancamentosCursor } from '@/server/api/schemas';
 import { similarity } from '@/lib/text';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import { budgets, categories, financialAccounts, transactions } from '@/server/db/schema';
@@ -302,13 +303,32 @@ export interface ListApiTransactionsFilter {
   type?: Transaction['type'];
   categoryIds?: string[];
   accountId?: string;
+  source?: Transaction['source'];
+  /** `true` ⇒ `source='pluggy' AND category_id IS NULL`; `false` ⇒ o complemento. */
+  needsReview?: boolean;
+  /** Continua depois desta posição (exclusivo). */
+  cursor?: LancamentosCursor;
 }
 
+/**
+ * Lista paginada por cursor. Ordem `occurred_on desc, created_at desc, id
+ * desc` — o `id` é o desempate real (duas linhas com mesma data e mesmo
+ * `created_at` nunca repetem nem somem entre páginas). `nextCursor` = posição
+ * do último item quando há mais linhas; `null` na última página.
+ */
 export async function listApiTransactions(
   ctx: WalletContext,
   filter: ListApiTransactionsFilter,
-): Promise<ApiTransactionView[]> {
-  const rows = await transactionViewQuery(ctx)
+): Promise<{ rows: ApiTransactionView[]; nextCursor: LancamentosCursor | null }> {
+  const needsReview = and(eq(transactions.source, 'pluggy'), isNull(transactions.categoryId));
+  const rows = await ctx.db
+    .select({ ...transactionViewColumns, createdAtCursor: sql<string>`${transactions.createdAt}::text` })
+    .from(transactions)
+    .innerJoin(
+      financialAccounts,
+      and(eq(financialAccounts.id, transactions.accountId), eq(financialAccounts.walletId, transactions.walletId)),
+    )
+    .leftJoin(categories, and(eq(categories.id, transactions.categoryId), eq(categories.walletId, transactions.walletId)))
     .where(
       and(
         eq(transactions.walletId, ctx.walletId),
@@ -318,11 +338,23 @@ export async function listApiTransactions(
         filter.type ? eq(transactions.type, filter.type) : undefined,
         filter.categoryIds ? inArray(transactions.categoryId, filter.categoryIds) : undefined,
         filter.accountId ? eq(transactions.accountId, filter.accountId) : undefined,
+        filter.source ? eq(transactions.source, filter.source) : undefined,
+        filter.needsReview === true ? needsReview : undefined,
+        filter.needsReview === false ? not(needsReview!) : undefined,
+        filter.cursor
+          ? sql`(${transactions.occurredOn}, ${transactions.createdAt}, ${transactions.id}) < (${filter.cursor.occurredOn}::date, ${filter.cursor.createdAt}::timestamptz, ${filter.cursor.id}::uuid)`
+          : undefined,
       ),
     )
-    .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt))
-    .limit(filter.limit);
-  return rows.map((r) => toView(r));
+    .orderBy(desc(transactions.occurredOn), desc(transactions.createdAt), desc(transactions.id))
+    .limit(filter.limit + 1);
+  const page = rows.slice(0, filter.limit);
+  const last = page[page.length - 1];
+  const nextCursor =
+    rows.length > filter.limit && last
+      ? { occurredOn: last.occurredOn, createdAt: last.createdAtCursor, id: last.id }
+      : null;
+  return { rows: page.map((r) => toView(r)), nextCursor };
 }
 
 /** Categoria (qualquer kind, inclusive arquivada) por nome normalizado — para filtros. */

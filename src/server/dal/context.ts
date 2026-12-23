@@ -114,6 +114,19 @@ export type NotificationEvent =
       createdCount: number;
       /** Contas com `auto_pay` pagas automaticamente no lote. */
       autoPaidCount: number;
+    }
+  | {
+      /**
+       * Resumo de UMA chamada de `POST /api/v1/sync` (Open Finance) — sem
+       * autor humano. Os lançamentos importados não notificam um a um (o sync
+       * usa `suppressNotificationEvents`).
+       */
+      kind: 'pluggy_sync_batch';
+      walletId: string;
+      /** Lançamentos importados do banco ("a revisar"). */
+      createdCount: number;
+      /** Conexões que passaram a falhar nesta chamada (ex.: login expirado). */
+      errorCount: number;
     };
 
 /**

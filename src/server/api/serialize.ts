@@ -134,6 +134,10 @@ export function serializeAccount(a: FinancialAccount | AccountWithBalance) {
     color: a.color,
     icon: a.icon,
     archived_at: a.archivedAt ? a.archivedAt.toISOString() : null,
+    // Open Finance: `pluggy` = espelho do banco (lançamentos só via POST /sync).
+    provider: a.provider,
+    sync_status: a.syncStatus,
+    last_synced_at: a.lastSyncedAt ? a.lastSyncedAt.toISOString() : null,
   };
 }
 

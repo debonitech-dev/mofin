@@ -2,6 +2,7 @@ import 'server-only';
 import { and, asc, eq, gte, isNull, lt, lte, sql } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
 import { billRecurrences, bills, cardInvoices, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
+import { logger } from '@/server/security/logger';
 import {
   INVALID_SOURCE_ACCOUNT_TYPES,
   invalidSourceAccountError,
@@ -10,6 +11,7 @@ import {
 } from './cardInvoiceCore';
 import { recordNotificationEvent, type NewTransactionInput, type WalletContext } from './context';
 import { installmentAmountFor, nextDebtDueDate, updateDebt } from './debts';
+import { accountSyncedError, PluggyError } from './pluggyCore';
 import { createTransaction, createTransfer } from './transactions';
 
 /**
@@ -128,6 +130,20 @@ async function accountExistsInWallet(ctx: WalletContext, accountId: string): Pro
 
 async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: string): Promise<void> {
   if (!(await accountExistsInWallet(ctx, accountId))) throw new Error('Conta não encontrada.');
+}
+
+/**
+ * Débito automático só em conta manual: conta sincronizada (Open Finance,
+ * `provider<>'manual'`) só recebe lançamentos pelo sync, então a baixa
+ * automática falharia (409 `account_synced`) todo dia no cron.
+ */
+async function assertAutoPayAccountNotSynced(ctx: WalletContext, accountId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ provider: financialAccounts.provider })
+    .from(financialAccounts)
+    .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
+    .limit(1);
+  if (row && row.provider !== 'manual') throw accountSyncedError();
 }
 
 async function assertCategoryBelongsToWallet(ctx: WalletContext, categoryId: string): Promise<void> {
@@ -290,6 +306,7 @@ export async function createBill(ctx: WalletContext, input: NewBillInput): Promi
   if (input.autoPay && !input.accountId) {
     throw new Error('Pix automático exige uma conta definida para a baixa.');
   }
+  if (input.autoPay && input.accountId) await assertAutoPayAccountNotSynced(ctx, input.accountId);
 
   const [row] = await ctx.db
     .insert(bills)
@@ -432,6 +449,12 @@ export async function updateBill(ctx: WalletContext, id: string, patch: BillPatc
     const resolvedAccountId = patch.accountId !== undefined ? patch.accountId : current.accountId;
     if (resolvedAutoPay && !resolvedAccountId) {
       throw new Error('Pix automático exige uma conta definida para a baixa.');
+    }
+    // Só quando o patch liga o débito automático ou troca a conta: editar a
+    // descrição de uma conta legada (débito automático numa conta vinculada
+    // depois) continua possível — a vinculação já exige resolver essas.
+    if (resolvedAutoPay && resolvedAccountId && (patch.autoPay === true || patch.accountId !== undefined)) {
+      await assertAutoPayAccountNotSynced(txCtx, resolvedAccountId);
     }
 
     const values: Partial<typeof bills.$inferInsert> = {};
@@ -833,8 +856,18 @@ export async function autoPayDueBills(ctx: WalletContext, today: string): Promis
     // individualmente — a contagem (`paid`) sobe pelo retorno e vira um único
     // evento `recurring_batch` por carteira no orquestrador do lote.
     const billCtx: WalletContext = { ...ctx, userId: row.createdByUserId, suppressNotificationEvents: true };
-    const result = await markBillStatus(billCtx, row.id, { status: 'paid', paidDate: today }, today);
-    if (result.outcome === 'updated') paid++;
+    try {
+      const result = await markBillStatus(billCtx, row.id, { status: 'paid', paidDate: today }, today);
+      if (result.outcome === 'updated') paid++;
+    } catch (error) {
+      // Conta de débito automático virou sincronizada (Open Finance): pula SÓ
+      // esta conta a pagar (fica pendente) e segue com as demais da carteira.
+      if (error instanceof PluggyError && error.code === 'account_synced') {
+        logger.warn({ event: 'bill_autopay_skipped_synced_account', walletId: ctx.walletId });
+        continue;
+      }
+      throw error;
+    }
   }
   return { paid };
 }

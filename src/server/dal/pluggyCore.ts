@@ -19,7 +19,7 @@ import 'server-only';
  */
 export class PluggyError extends Error {
   constructor(
-    readonly status: 404 | 409 | 422,
+    readonly status: 404 | 409 | 422 | 502,
     readonly code: string,
     message: string,
   ) {
