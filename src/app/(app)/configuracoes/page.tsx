@@ -1,4 +1,4 @@
-import { KeyRound, MessageCircle } from "lucide-react";
+import { KeyRound, Landmark, MessageCircle } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -175,6 +175,14 @@ export default function ConfiguracoesPage() {
       <NotificationsSection />
 
       <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          render={
+            <Link href="/conectar-banco">
+              <Landmark aria-hidden="true" /> Conectar banco
+            </Link>
+          }
+        />
         <Button
           variant="outline"
           render={
