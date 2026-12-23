@@ -669,6 +669,70 @@ export async function activateZeroBased(
   };
 }
 
+export interface ZeroBasedActivationPreview {
+  /** Já está em base zero: os números são os do estado atual. */
+  alreadyActive: boolean;
+  startMonth: string;
+  openingCents: number;
+  readyToAssignCents: number;
+  /** Gasto já lançado desde o início que aparece como excesso até ser coberto. */
+  unbudgetedSpentCents: number;
+  /** Alocações de uma ativação anterior (mês ≥ início) que voltariam a contar. */
+  reusedAllocationCount: number;
+  /** Cartões que bloqueiam a ativação (`card_reconciliation_pending`) até ativar o ciclo de fatura. */
+  pendingCards: PendingCardReconciliation[];
+}
+
+/**
+ * Prévia de `activateZeroBased` (só owner, NADA é gravado): mesmos números
+ * que a ativação devolveria agora, mais os cartões pendentes de reconciliação
+ * que a fariam falhar. Valida o `startMonth` com as mesmas regras.
+ */
+export async function previewZeroBasedActivation(
+  ctx: WalletContext,
+  params: { startMonth?: string; today: string },
+): Promise<ZeroBasedActivationPreview> {
+  if (ctx.role !== 'owner') {
+    throw new ZeroBasedError(403, 'owner_required', 'Só o dono da carteira pode ativar o orçamento base zero.');
+  }
+  const currentMonth = monthOf(params.today);
+  const requestedStart = params.startMonth ? monthOf(params.startMonth) : currentMonth;
+  if (requestedStart > currentMonth || monthsBetween(requestedStart, currentMonth) > MAX_PAST_START_MONTHS) {
+    throw new ZeroBasedError(
+      422,
+      'month_out_of_range',
+      `O início precisa estar entre ${MAX_PAST_START_MONTHS} meses atrás e o mês atual.`,
+    );
+  }
+
+  const mode = await getWalletBudgetMode(ctx);
+  const alreadyActive = mode.mode === 'zero_based' && !!mode.startMonth;
+  const startMonth = alreadyActive ? mode.startMonth! : requestedStart;
+  const pendingCards = alreadyActive ? [] : await listPendingCardReconciliations(ctx, params.today);
+
+  const [[reused], ledger] = await Promise.all([
+    ctx.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(budgetAllocations)
+      .where(and(eq(budgetAllocations.walletId, ctx.walletId), gte(budgetAllocations.month, startMonth))),
+    loadLedger(ctx, { startMonth, throughMonth: currentMonth, today: params.today }),
+  ]);
+  const idx = ledger.months.indexOf(currentMonth);
+  let unbudgetedSpentCents = 0;
+  for (let i = 0; i <= idx; i++) unbudgetedSpentCents += overspentAt(ledger, i);
+  const rta = readyToAssign(ledger, currentMonth);
+
+  return {
+    alreadyActive,
+    startMonth,
+    openingCents: rta.openingCents,
+    readyToAssignCents: rta.readyToAssignCents,
+    unbudgetedSpentCents,
+    reusedAllocationCount: Number(reused?.count ?? 0),
+    pendingCards,
+  };
+}
+
 /** Volta ao modo clássico (só owner). Alocações ficam no histórico. Idempotente. */
 export async function deactivateZeroBased(ctx: WalletContext): Promise<{ deactivated: boolean }> {
   if (ctx.role !== 'owner') {

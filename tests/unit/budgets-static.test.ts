@@ -18,6 +18,10 @@ const BUDGET_FILES = [
   '../../src/components/forms/edit-budget-dialog.tsx',
   '../../src/components/forms/delete-budget-button.tsx',
   '../../src/app/(app)/orcamentos/page.tsx',
+  '../../src/server/actions/zeroBased.ts',
+  '../../src/components/budgets/zero-based-tab.tsx',
+  '../../src/components/budgets/zero-based-actions.tsx',
+  '../../src/components/budgets/zero-based-activate-dialog.tsx',
 ];
 
 const FORBIDDEN_PATTERNS = [

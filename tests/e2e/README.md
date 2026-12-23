@@ -10,6 +10,7 @@ Specs em `tests/e2e/*.spec.ts`, cobrindo as acceptance criteria do §9 do plano
 | `import.spec.ts` | AC4 | Upload de CSV → prévia → confirmação → aparece no dashboard; reenviar o mesmo arquivo avisa duplicata. |
 | `budgets.spec.ts` | AC6 | Criar orçamento por categoria; lançar acima do limite mostra o banner de estouro no dashboard. |
 | `dashboard.spec.ts` | AC7 | Donut de categorias + barras de receita/despesa renderizam; sem overflow horizontal em 375px. |
+| `faturas.spec.ts` | Fatura de cartão | Seção "Fatura do cartão" em `/contas/[id]`; diálogo de ativação mostra a prévia antes de confirmar (não confirma). |
 
 Rodam contra `npm run build && npm run start` (ver `playwright.config.ts`,
 `webServer`), não contra `npm run dev`.
@@ -54,6 +55,7 @@ mensagem clara se a variável não estiver definida — rodar sem elas é seguro
 |---|---|---|
 | `E2E_OWNER_EMAIL` | members, import, budgets, dashboard | E-mail do dono (`role: 'owner'`) de uma carteira já criada — por exemplo, o próprio `BOOTSTRAP_OWNER_EMAIL` depois de passar pelo onboarding uma vez. |
 | `E2E_AUTHORIZED_EMAIL` | auth (login feliz) | Qualquer e-mail já membro de alguma carteira (pode ser o mesmo `E2E_OWNER_EMAIL`). |
+| `E2E_CARD_ACCOUNT_ID` | faturas | Id (UUID) de um cartão de crédito da carteira do `E2E_OWNER_EMAIL`. |
 | `E2E_RATE_LIMIT_EMAIL` | auth (429) | Um e-mail autorizado **dedicado só a este teste** — para não compartilhar o contador de rate limit (5 tentativas/15min por e-mail) com o teste de login feliz rodando em paralelo. |
 
 `members.spec.ts` gera o e-mail do convidado dinamicamente a cada execução

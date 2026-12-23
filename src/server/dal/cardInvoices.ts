@@ -1,5 +1,19 @@
 import 'server-only';
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { invoiceCycleFor } from '@/lib/dates';
 import {
   bills,
@@ -261,6 +275,21 @@ export async function getCardInvoiceView(
     .limit(1);
   const [view] = await toViews(ctx, rows);
   return view ?? null;
+}
+
+/** Contas a pagar de fatura de cartão ainda pendentes (badge "Contas a pagar" do menu). */
+export async function countPendingCardInvoiceBills(ctx: WalletContext): Promise<number> {
+  const [row] = await ctx.db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(bills)
+    .where(
+      and(
+        eq(bills.walletId, ctx.walletId),
+        isNotNull(bills.cardInvoiceId),
+        eq(bills.status, 'pending'),
+      ),
+    );
+  return Number(row?.count ?? 0);
 }
 
 export interface CardInvoiceTransaction {

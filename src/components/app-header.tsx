@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { HideValuesToggle } from "@/components/hide-values-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -12,7 +12,7 @@ import logo from "../../public/brand/mofin-logo.png";
  * T2.1 ligar a sessão real), abas de navegação em telas md+ e alternância
  * de tema. A navegação mobile vive em `BottomNav` (`nav.tsx`).
  */
-export function AppHeader({ walletName }: { walletName: string }) {
+export function AppHeader({ walletName, invoiceBadge }: { walletName: string; invoiceBadge?: ReactNode }) {
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className="mx-auto flex h-14 max-w-5xl items-center gap-3 px-4">
@@ -25,7 +25,7 @@ export function AppHeader({ walletName }: { walletName: string }) {
 
         <div className="ml-auto flex items-center gap-2">
           <Suspense fallback={<div className="hidden h-8 w-64 md:block" />}>
-            <TopTabs />
+            <TopTabs invoiceBadge={invoiceBadge} />
           </Suspense>
           <HideValuesToggle />
           <ThemeToggle />

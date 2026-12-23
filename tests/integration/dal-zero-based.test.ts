@@ -14,6 +14,7 @@ import {
   getZeroBasedState,
   listAllocationGroups,
   moveBetweenCategories,
+  previewZeroBasedActivation,
   reverseAllocationGroup,
   ZeroBasedError,
   type ZeroBasedState,
@@ -436,6 +437,59 @@ describe('ativação: dono, reconciliação de cartão e reativação', () => {
     await expense(ctx, acc, 2_500, '2031-03-02', cat);
     const r = await activateZeroBased(ctx, { today: TODAY });
     expect(r.unbudgetedSpentCents).toBe(2_500);
+  });
+});
+
+describe('prévia de ativação (previewZeroBasedActivation)', () => {
+  it('não-owner ⇒ 403 owner_required; startMonth fora do intervalo ⇒ month_out_of_range', async () => {
+    const member = await newWallet('ZBB prévia membro', 'member');
+    await expectZbbError(previewZeroBasedActivation(member, { today: TODAY }), 'owner_required', 403);
+    const ctx = await newWallet('ZBB prévia intervalo');
+    await expectZbbError(
+      previewZeroBasedActivation(ctx, { startMonth: '2031-04-01', today: TODAY }),
+      'month_out_of_range',
+      422,
+    );
+  });
+
+  it('sem cartões pendentes: mesmos números da ativação e nada gravado', async () => {
+    const ctx = await newWallet('ZBB prévia ok');
+    const acc = (await createAccount(ctx, { name: 'C', type: 'checking', currency: 'BRL', initialBalanceCents: 10_000 })).id;
+    const cat = (await createCategory(ctx, { name: 'Z', kind: 'expense' })).id;
+    await expense(ctx, acc, 2_500, '2031-03-02', cat);
+
+    const preview = await previewZeroBasedActivation(ctx, { today: TODAY });
+    expect(preview).toMatchObject({
+      alreadyActive: false,
+      startMonth: '2031-03-01',
+      openingCents: 10_000,
+      unbudgetedSpentCents: 2_500,
+      reusedAllocationCount: 0,
+      pendingCards: [],
+    });
+    await expectZbbError(getZeroBasedState(ctx, { today: TODAY }), 'zero_based_disabled', 409);
+
+    const activated = await activateZeroBased(ctx, { today: TODAY });
+    expect(activated.unbudgetedSpentCents).toBe(preview.unbudgetedSpentCents);
+    expect(activated.state.openingCents).toBe(preview.openingCents);
+    expect(activated.state.readyToAssignCents).toBe(preview.readyToAssignCents);
+
+    const after = await previewZeroBasedActivation(ctx, { startMonth: '2031-01-01', today: TODAY });
+    expect(after.alreadyActive).toBe(true);
+    expect(after.startMonth).toBe('2031-03-01');
+  });
+
+  it('com cartão pendente: lista a prévia da reconciliação sem gravar nada', async () => {
+    const ctx = await newWallet('ZBB prévia cartão');
+    await createAccount(ctx, { name: 'Corrente', type: 'checking', currency: 'BRL', isDefault: true });
+    const card = (
+      await createAccount(ctx, { name: 'Inter', type: 'credit_card', currency: 'BRL', closingDay: 5, dueDay: 12, initialBalanceCents: -30_000 })
+    ).id;
+    const preview = await previewZeroBasedActivation(ctx, { today: TODAY });
+    expect(preview.pendingCards.map((p) => p.accountId)).toEqual([card]);
+    expect(preview.pendingCards[0]!.balanceAdjustmentCents).toBe(30_000);
+    // Nada mudou: a ativação continua bloqueada pela mesma reconciliação.
+    await expectZbbError(activateZeroBased(ctx, { today: TODAY }), 'card_reconciliation_pending', 409);
   });
 });
 

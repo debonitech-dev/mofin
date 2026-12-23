@@ -213,9 +213,11 @@ describe('AC10 — meta-teste: nenhuma Server Action aceita walletId do cliente'
     'bills.ts',
     'budgets.ts',
     'categories.ts',
+    'invoices.ts',
     'members.ts',
     'recurring.ts',
     'transactions.ts',
+    'zeroBased.ts',
   ];
 
   for (const file of ACTION_FILES) {

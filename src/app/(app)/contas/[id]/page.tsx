@@ -2,6 +2,7 @@ import { Landmark } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 
+import { CardInvoiceSection } from '@/components/cards/card-invoice-section';
 import { ArchiveButton } from '@/components/forms/archive-button';
 import { EditAccountDialog } from '@/components/forms/edit-account-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -9,7 +10,15 @@ import { Card, CardContent } from '@/components/ui/card';
 import { MoneyValue } from '@/components/money-value';
 import { formatBRL } from '@/lib/money';
 import { archiveAccountAction } from '@/server/actions/accounts';
-import { getAccount } from '@/server/dal/accounts';
+import { todayIso } from '@/server/api/schemas';
+import { getAccount, listAccounts } from '@/server/dal/accounts';
+import {
+  getCurrentCardInvoice,
+  isCardCycleActive,
+  listCardInvoices,
+  type CardInvoiceView,
+} from '@/server/dal/cardInvoices';
+import { INVALID_SOURCE_ACCOUNT_TYPES } from '@/server/dal/cardInvoiceCore';
 import { requireWalletContext } from '@/server/dal/context';
 import { listTransactions } from '@/server/dal/transactions';
 
@@ -38,6 +47,26 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
   if (!account) notFound();
 
   const { rows: transactions } = await listTransactions(ctx, { accountId: id, limit: 50 });
+
+  // Fatura de cartão (só cartão não arquivado). `getCurrentCardInvoice` cria a
+  // fatura aberta do ciclo corrente se ainda não existir (mesmo da API v1).
+  const showInvoices = account.type === 'credit_card' && !account.archivedAt;
+  const today = todayIso();
+  let currentInvoice: CardInvoiceView | null = null;
+  let invoiceHistory: CardInvoiceView[] = [];
+  let sourceAccounts: Array<{ id: string; name: string }> = [];
+  if (showInvoices && isCardCycleActive(account)) {
+    const [current, history, accounts] = await Promise.all([
+      getCurrentCardInvoice(ctx, id, today),
+      listCardInvoices(ctx, { accountId: id, limit: 12 }),
+      listAccounts(ctx),
+    ]);
+    currentInvoice = current.current;
+    invoiceHistory = history;
+    sourceAccounts = accounts
+      .filter((a) => !(INVALID_SOURCE_ACCOUNT_TYPES as readonly string[]).includes(a.type))
+      .map((a) => ({ id: a.id, name: a.name }));
+  }
 
   return (
     <div className="space-y-4">
@@ -101,6 +130,16 @@ export default async function ContaPage({ params }: { params: Promise<{ id: stri
           )}
         </CardContent>
       </Card>
+
+      {showInvoices ? (
+        <CardInvoiceSection
+          account={account}
+          current={currentInvoice}
+          history={invoiceHistory}
+          sourceAccounts={sourceAccounts}
+          today={today}
+        />
+      ) : null}
 
       <div className="space-y-2">
         <h2 className="text-sm font-semibold">Últimos lançamentos</h2>

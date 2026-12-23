@@ -1,7 +1,9 @@
 import { Suspense, type ReactNode } from "react";
+import { Toaster } from "sonner";
 
 import { AppHeader } from "@/components/app-header";
 import { BudgetNavBadge } from "@/components/budget-nav-badge";
+import { CardInvoiceNavBadge } from "@/components/card-invoice-nav-badge";
 import { BottomNav } from "@/components/nav";
 // Fallback do cron de recorrentes (T3.2, §3.4) — materializa ocorrências vencidas no máx. 1x/hora/carteira.
 import { RecurringMaterializer } from "@/components/recurring-materializer";
@@ -24,7 +26,7 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <AppHeader walletName={wallet.name} />
+      <AppHeader walletName={wallet.name} invoiceBadge={<CardInvoiceNavBadge />} />
       <Suspense fallback={null}>
         <RecurringMaterializer />
       </Suspense>
@@ -32,8 +34,10 @@ async function AuthenticatedShell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <Suspense fallback={<div className="safe-bottom fixed inset-x-0 bottom-0 z-40 h-16 border-t border-border bg-card md:hidden" />}>
-        <BottomNav budgetBadge={<BudgetNavBadge />} />
+        <BottomNav budgetBadge={<BudgetNavBadge />} invoiceBadge={<CardInvoiceNavBadge />} />
       </Suspense>
+      {/* Toasts (sonner) de todo o app autenticado — sem isto nenhum toast aparece. */}
+      <Toaster position="top-center" theme="system" richColors closeButton />
     </>
   );
 }

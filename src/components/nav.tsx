@@ -98,12 +98,14 @@ function NavLink({
   shortLabel,
   icon: Icon,
   active,
+  badge,
 }: {
   href: string;
   label: string;
   shortLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
   active: boolean;
+  badge?: React.ReactNode;
 }) {
   return (
     <Link
@@ -111,12 +113,13 @@ function NavLink({
       aria-label={label}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[0.6875rem] font-medium transition-colors duration-200",
+        "relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[0.6875rem] font-medium transition-colors duration-200",
         active ? "text-primary" : "text-muted-foreground hover:text-foreground"
       )}
     >
       <Icon className={cn("size-5 transition-transform duration-200", active && "scale-110")} aria-hidden="true" />
       <span className="max-w-full truncate">{shortLabel ?? label}</span>
+      {badge ? <span className="pointer-events-none absolute right-2 top-0.5">{badge}</span> : null}
     </Link>
   );
 }
@@ -127,7 +130,10 @@ function NavLink({
  * das rotas). Em telas md+ vira uma barra de abas no topo (ver
  * `app-header.tsx`), e esta barra fica oculta.
  */
-export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {}) {
+export function BottomNav({
+  budgetBadge,
+  invoiceBadge,
+}: { budgetBadge?: React.ReactNode; invoiceBadge?: React.ReactNode } = {}) {
   const pathname = usePathname();
   const mes = useSearchParams().get("mes");
   const [moreOpen, setMoreOpen] = React.useState(false);
@@ -153,7 +159,13 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
         </div>
 
         {secondaryItems.map((item) => (
-          <NavLink key={item.href} {...item} href={withMonth(item.href, mes)} active={isActive(pathname, item.href)} />
+          <NavLink
+            key={item.href}
+            {...item}
+            href={withMonth(item.href, mes)}
+            active={isActive(pathname, item.href)}
+            badge={item.href === "/contas-a-pagar" ? invoiceBadge : undefined}
+          />
         ))}
 
         <Dialog open={moreOpen} onOpenChange={setMoreOpen}>
@@ -192,7 +204,7 @@ export function BottomNav({ budgetBadge }: { budgetBadge?: React.ReactNode } = {
  * atrás de "Mais", para não lotar o header e cortar botões em telas
  * estreitas/laptops (o problema original: 8 abas + marca + tema não cabiam).
  */
-export function TopTabs() {
+export function TopTabs({ invoiceBadge }: { invoiceBadge?: React.ReactNode } = {}) {
   const pathname = usePathname();
   const mes = useSearchParams().get("mes");
   const [moreOpen, setMoreOpen] = React.useState(false);
@@ -218,6 +230,7 @@ export function TopTabs() {
           >
             <Icon className="size-4" aria-hidden="true" />
             {item.label}
+            {item.href === "/contas-a-pagar" && invoiceBadge ? invoiceBadge : null}
           </Link>
         );
       })}

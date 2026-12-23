@@ -51,3 +51,32 @@ test.describe('AC6 — orçamento estourado exibe banner no dashboard', () => {
     await expect(page.getByText(`Orçamento de ${CATEGORY_NAME} estourado`)).toBeVisible();
   });
 });
+
+/**
+ * Aba "Base zero" em `/orcamentos` (plano `ralplan-telas-faturas-base-zero.md`,
+ * Passo 4): as abas renderizam mesmo sem orçamento clássico e, no modo
+ * clássico, o diálogo de ativação abre com a PRÉVIA (sem confirmar — nada é
+ * gravado). No modo base zero, o "Pronto para atribuir" aparece em destaque.
+ */
+test.describe('Orçamento base zero — abas e prévia de ativação', () => {
+  test.skip(!OWNER_EMAIL, 'Defina E2E_OWNER_EMAIL (dono com carteira já criada) para rodar este teste.');
+
+  test('abas Clássico/Base zero e prévia antes de confirmar', async ({ page }) => {
+    await loginViaTestMailbox(page, OWNER_EMAIL);
+    await page.goto('/orcamentos');
+    await expect(page.getByRole('tab', { name: 'Clássico' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Base zero' }).click();
+
+    const activate = page.getByRole('button', { name: 'Ativar orçamento base zero' });
+    if (await activate.isVisible().catch(() => false)) {
+      await activate.click();
+      const dialog = page.getByRole('dialog', { name: 'Ativar orçamento base zero' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/pronto para atribuir|já está ativo|ciclo de fatura destes cartões/)).toBeVisible({
+        timeout: 15_000,
+      });
+    } else {
+      await expect(page.getByTestId('zbb-ready-to-assign')).toBeVisible();
+    }
+  });
+});
