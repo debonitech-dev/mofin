@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { CreateLinkedWalletForm, InviteMemberForm } from "@/components/forms/member-forms";
+import { CreateAdditionalWalletForm, CreateLinkedWalletForm, InviteMemberForm } from "@/components/forms/member-forms";
 import { NotificationsSection } from "@/components/notifications-section";
 import { SignOutButton } from "@/components/sign-out-button";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,10 @@ async function MembersSection() {
     isOwner ? listCreatedWallets(ctx) : Promise.resolve([]),
     isOwner ? isCurrentUserBootstrapOwner(ctx, getEnv().BOOTSTRAP_OWNER_EMAIL) : Promise.resolve(false),
   ]);
+  // Apresentação: a carteira extra (ex.: condomínio) não é uma "vinculada" —
+  // é do próprio usuário, via `wallet_members` (ver `listCreatedWallets`).
+  const extraWallets = createdWallets.filter((w) => w.kind === "extra");
+  const linkedWallets = createdWallets.filter((w) => w.kind === "linked");
 
   return (
     <div className="space-y-6">
@@ -80,6 +84,34 @@ async function MembersSection() {
         </section>
       ) : null}
 
+      {isBootstrapOwner ? (
+        <section className="space-y-4 rounded-xl border border-border bg-card p-4">
+          <div>
+            <h2 className="font-semibold">Criar carteira extra para você</h2>
+            <p className="text-sm text-muted-foreground">
+              Uma carteira separada que só você acessa (ex.: condomínio), sem convite nem outro e-mail. Quem participa
+              desta carteira não a vê. Troque entre elas pelo seletor no topo da tela.
+            </p>
+          </div>
+          <CreateAdditionalWalletForm />
+          {extraWallets.length > 0 ? (
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium text-muted-foreground">Carteiras extras suas</h3>
+              <ul className="divide-y divide-border">
+                {extraWallets.map((w) => (
+                  <li key={w.id} className="py-2">
+                    <p className="truncate text-sm font-medium">{w.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {w.memberCount} {w.memberCount === 1 ? "membro" : "membros"}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {isOwner ? (
         <section className="space-y-4 rounded-xl border border-border bg-card p-4">
           <div>
@@ -90,19 +122,22 @@ async function MembersSection() {
             </p>
           </div>
           {isBootstrapOwner ? <CreateLinkedWalletForm /> : null}
-          {createdWallets.length > 0 ? (
-            <ul className="divide-y divide-border">
-              {createdWallets.map((w) => (
-                <li key={w.id} className="py-2">
-                  <p className="truncate text-sm font-medium">{w.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {w.pendingInvitationEmail
-                      ? `Convite pendente: ${w.pendingInvitationEmail}`
-                      : `${w.memberCount} ${w.memberCount === 1 ? "membro" : "membros"}`}
-                  </p>
-                </li>
-              ))}
-            </ul>
+          {linkedWallets.length > 0 ? (
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium text-muted-foreground">Carteiras vinculadas (convidadas)</h3>
+              <ul className="divide-y divide-border">
+                {linkedWallets.map((w) => (
+                  <li key={w.id} className="py-2">
+                    <p className="truncate text-sm font-medium">{w.name}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {w.pendingInvitationEmail
+                        ? `Convite pendente: ${w.pendingInvitationEmail}`
+                        : `${w.memberCount} ${w.memberCount === 1 ? "membro" : "membros"}`}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
         </section>
       ) : null}

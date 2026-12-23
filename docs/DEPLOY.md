@@ -130,6 +130,7 @@ Lista completa de variáveis lidas por `src/env.ts`:
 | `BOOTSTRAP_OWNER_EMAIL` | sim | Seu e-mail |
 | `APP_TIMEZONE` | não | Padrão `America/Sao_Paulo` |
 | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | não | Opcionais |
+| `PLUGGY_CRED_KEY` | não (por enquanto) | Gerada como no passo 6 (`openssl rand -base64 32`). Cifra as credenciais Pluggy (Open Finance) dos usuários. Marque como **Sensitive**. Trocar o valor torna ilegíveis as credenciais já gravadas |
 
 Marque `AUTH_SECRET`, `AUTH_GOOGLE_SECRET`, `SMTP_PASSWORD`, `API_KEY_PEPPER`, `CRON_SECRET` e os tokens do Upstash como **Sensitive** no painel da Vercel.
 
@@ -155,6 +156,8 @@ vercel env pull .env.local --environment=production
 npm install
 npm run db:migrate
 ```
+
+Migrações com `ALTER TYPE ... ADD VALUE` (ex.: `0012` adicionou valores a `financial_account_type`; `0019_pluggy_open_finance` adiciona `pluggy` a `transaction_source`): o Postgres não deixa usar o valor novo dentro da mesma transação em que ele foi criado. Por isso essas migrações não usam o valor novo em nenhum outro comando. Se alguma migração futura precisar usar o valor (ex.: um `UPDATE ... SET source = 'pluggy'`), coloque esse comando numa migração separada, posterior.
 
 Depois da migração, apague o arquivo puxado, porque ele contém segredos:
 

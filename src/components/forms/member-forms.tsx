@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   acceptInvitationAction,
+  createAdditionalWalletAction,
   createLinkedWalletAction,
   createWalletAction,
   inviteMemberAction,
@@ -102,6 +103,29 @@ export function CreateLinkedWalletForm() {
       <FormMessage state={state} />
       <Button type="submit" size="lg" className="w-full" disabled={pending}>
         {pending ? "Criando…" : "Criar carteira separada"}
+      </Button>
+    </form>
+  );
+}
+
+export function CreateAdditionalWalletForm() {
+  const [state, action, pending] = useActionState(createAdditionalWalletAction, undefined);
+  return (
+    <form action={action} className="space-y-3">
+      <label htmlFor="additional-wallet-name" className="block text-sm font-medium">
+        Nome da carteira
+      </label>
+      <input
+        id="additional-wallet-name"
+        name="name"
+        required
+        maxLength={60}
+        defaultValue="Condomínio"
+        className={inputClass}
+      />
+      <FormMessage state={state} />
+      <Button type="submit" size="lg" className="w-full" disabled={pending}>
+        {pending ? "Criando…" : "Criar carteira extra"}
       </Button>
     </form>
   );

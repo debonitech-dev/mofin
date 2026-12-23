@@ -2,9 +2,10 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
-import { apiKeys, users, wallets } from '@/server/db/schema';
+import { apiKeys, users, walletMembers, wallets } from '@/server/db/schema';
 import { logger } from '@/server/security/logger';
 import type { Database, WalletContext, WalletRole } from './context';
+import { isMemberOfWalletCondition } from './walletMembership';
 
 /**
  * Chaves de API do assistente de WhatsApp (.omc/plans/autopilot-impl.md §7.4).
@@ -41,6 +42,7 @@ export const API_SCOPES = [
   'contacts:read',
   'contacts:write',
   'notifications:write',
+  'sync:write',
 ] as const;
 
 export type ApiScope = (typeof API_SCOPES)[number];
@@ -402,23 +404,32 @@ export async function verifyApiKey(db: Database, rawKey: string, now = new Date(
       scopes: apiKeys.scopes,
       lastUsedAt: apiKeys.lastUsedAt,
       keyHash: apiKeys.keyHash,
-      role: users.role,
+      homeWalletId: users.walletId,
+      homeRole: users.role,
+      extraRole: walletMembers.role,
     })
     .from(apiKeys)
     .innerJoin(users, eq(users.id, apiKeys.userId))
     .innerJoin(wallets, eq(wallets.id, apiKeys.walletId))
+    .leftJoin(walletMembers, and(eq(walletMembers.userId, apiKeys.userId), eq(walletMembers.walletId, apiKeys.walletId)))
     .where(
       and(
         eq(apiKeys.keyHash, keyHash),
         isNull(apiKeys.revokedAt),
         or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, now)),
-        // Autor ainda membro da MESMA carteira, OU a chave é de uma carteira
+        // Autor ainda membro da MESMA carteira (home `users.wallet_id` OU
+        // vínculo extra em `wallet_members`), OU a chave é de uma carteira
         // vinculada que o autor criou (gerenciada sem ser membro — §4.4.5).
-        or(eq(users.walletId, apiKeys.walletId), eq(wallets.createdByUserId, apiKeys.userId)),
+        // A carteira bootstrap tem `created_by_user_id` NULL: a chave dela
+        // depende só do 1º ramo — independe da carteira ativa da UI (cookie).
+        or(isMemberOfWalletCondition(apiKeys.walletId), eq(wallets.createdByUserId, apiKeys.userId)),
       ),
     )
     .limit(1);
   if (!row) return null;
+  // Papel da fonte correspondente: home ⇒ users.role; vínculo extra ⇒
+  // wallet_members.role; vinculada gerenciada (sem vínculo) ⇒ users.role, como antes.
+  const role = row.homeWalletId === row.walletId ? row.homeRole : (row.extraRole ?? row.homeRole);
 
   // Defesa em profundidade: comparação em tempo constante dos hashes.
   const a = Buffer.from(row.keyHash, 'hex');
@@ -429,7 +440,7 @@ export async function verifyApiKey(db: Database, rawKey: string, now = new Date(
     id: row.id,
     walletId: row.walletId,
     userId: row.userId,
-    role: row.role,
+    role,
     scopes: toScopes(row.scopes),
     lastUsedAt: row.lastUsedAt,
   };

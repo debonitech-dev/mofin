@@ -22,7 +22,6 @@ import {
   financialAccounts,
   recurringRules,
   transactions,
-  users,
 } from '@/server/db/schema';
 import { logger } from '@/server/security/logger';
 import { getAccount, getDefaultAccount } from './accounts';
@@ -46,6 +45,7 @@ import {
   type CardInvoiceStatus,
 } from './cardInvoiceCore';
 import { recordNotificationEvent, type NotificationEvent, type WalletContext } from './context';
+import { listWalletMemberUsers } from './walletMembership';
 
 /**
  * Ciclo de fatura de cartão — operações de alto nível usadas pela API v1
@@ -613,13 +613,9 @@ export function invoiceClosedEvent(
 
 /** Autor das escritas automáticas da carteira (bill de fatura exige um usuário real). */
 async function walletOwnerId(ctx: WalletContext): Promise<string | null> {
-  const [row] = await ctx.db
-    .select({ id: users.id })
-    .from(users)
-    .where(eq(users.walletId, ctx.walletId))
-    .orderBy(sql`case when ${users.role} = 'owner' then 0 else 1 end`, asc(users.createdAt))
-    .limit(1);
-  return row?.id ?? null;
+  // Membros home + extras com o papel efetivo NESTA carteira, em ordem de cadastro.
+  const members = await listWalletMemberUsers(ctx.db, ctx.walletId);
+  return (members.find((m) => m.role === 'owner') ?? members[0])?.id ?? null;
 }
 
 /**

@@ -1,12 +1,12 @@
 import 'server-only';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { redirect } from 'next/navigation';
 import { cache } from 'react';
 import { getDb } from '@/server/db/client';
 import { scheduleNotificationFlush } from '@/server/notifications/schedule';
 import * as schema from '@/server/db/schema';
-import { transactions, users } from '@/server/db/schema';
+import { transactions, users, walletMembers } from '@/server/db/schema';
 
 /**
  * Contexto de autorização por carteira (§4.5 / §7.2).
@@ -145,21 +145,55 @@ export function registerSessionUserResolver(resolver: SessionUserResolver): void
   sessionUserResolver = resolver;
 }
 
+/** Cookie httpOnly (por dispositivo) com a carteira ativa na UI. Nunca gravado em `users`. */
+export const ACTIVE_WALLET_COOKIE = 'active_wallet_id';
+
+/** Retorna o valor bruto do cookie de carteira ativa (não validado) ou `null`. */
+export type ActiveWalletResolver = () => Promise<string | null>;
+
+let activeWalletResolver: ActiveWalletResolver | undefined;
+
+/**
+ * Registrado por `server/auth/index.ts` (lê `ACTIVE_WALLET_COOKIE`). Sem
+ * resolver (ex.: testes), `requireWalletContext()` usa sempre a carteira home.
+ */
+export function registerActiveWalletResolver(resolver: ActiveWalletResolver | undefined): void {
+  activeWalletResolver = resolver;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Carrega o contexto de carteira de um usuário a partir do banco. Retorna
  * `null` se o usuário não existe ou não pertence a nenhuma carteira.
+ *
+ * `requestedWalletId` (cookie de carteira ativa, não confiável) só é usado se
+ * o usuário for membro dela — home (`users.wallet_id`) ou vínculo extra
+ * (`wallet_members`, com o papel de lá). Ausente, malformado ou sem vínculo ⇒
+ * cai silenciosamente na home: nunca erro, nunca loop de onboarding.
  */
 export async function loadWalletContextForUser(
   db: Database,
   userId: string,
+  requestedWalletId?: string | null,
 ): Promise<WalletContext | null> {
   const [row] = await db
     .select({ id: users.id, walletId: users.walletId, role: users.role })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
+  if (!row) return null;
 
-  if (!row?.walletId) return null;
+  if (requestedWalletId && requestedWalletId !== row.walletId && UUID_RE.test(requestedWalletId)) {
+    const [extra] = await db
+      .select({ role: walletMembers.role })
+      .from(walletMembers)
+      .where(and(eq(walletMembers.userId, row.id), eq(walletMembers.walletId, requestedWalletId)))
+      .limit(1);
+    if (extra) return { db, walletId: requestedWalletId, userId: row.id, role: extra.role };
+  }
+
+  if (!row.walletId) return null;
   return { db, walletId: row.walletId, userId: row.id, role: row.role };
 }
 
@@ -173,7 +207,8 @@ export const requireWalletContext = cache(async (): Promise<WalletContext> => {
   const userId = sessionUserResolver ? await sessionUserResolver() : null;
   if (!userId) redirect('/login');
 
-  const loaded = await loadWalletContextForUser(getDb(), userId);
+  const requestedWalletId = activeWalletResolver ? await activeWalletResolver() : null;
+  const loaded = await loadWalletContextForUser(getDb(), userId, requestedWalletId);
   if (!loaded) redirect('/onboarding');
 
   // Coletor de notificações da requisição: o envio roda via `after()`, depois

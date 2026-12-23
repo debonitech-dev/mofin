@@ -2,6 +2,7 @@
 export * from './enums';
 export * from './wallets';
 export * from './auth';
+export * from './walletMembers';
 export * from './walletInvitations';
 export * from './financialAccounts';
 export * from './categories';
@@ -16,3 +17,4 @@ export * from './budgets';
 export * from './budgetAllocations';
 export * from './goals';
 export * from './pushSubscriptions';
+export * from './pluggy';

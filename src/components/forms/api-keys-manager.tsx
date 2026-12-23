@@ -52,6 +52,7 @@ const SCOPE_OPTIONS = [
   { value: "contacts:read", label: "Consultar telefones do WhatsApp", defaultChecked: false },
   { value: "contacts:write", label: "Cadastrar telefones do WhatsApp (só dono)", defaultChecked: false },
   { value: "notifications:write", label: "Ativar/desativar notificações do membro", defaultChecked: false },
+  { value: "sync:write", label: "Sincronizar contas conectadas via Open Finance", defaultChecked: false },
 ] as const;
 
 const dateFormatter = new Intl.DateTimeFormat("pt-BR", {

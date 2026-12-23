@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, char, date, pgTable, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, char, check, date, index, pgTable, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
-import { financialAccountType } from './enums';
+import { accountProvider, accountSyncStatus, financialAccountType } from './enums';
 import { wallets } from './wallets';
 
 /**
@@ -36,6 +36,25 @@ export const financialAccounts = pgTable(
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     color: text('color'),
     icon: text('icon'),
+    /**
+     * Open Finance (Pluggy, spec `.omc/specs/spec-openfinance-pluggy.md`):
+     * `pluggy` ⇒ conta espelho do banco — lançamentos só entram pelo sync
+     * (trava em `dal/transactions.ts`) e a conta nunca é `is_default`.
+     */
+    provider: accountProvider('provider').notNull().default('manual'),
+    pluggyItemId: text('pluggy_item_id'),
+    pluggyAccountId: text('pluggy_account_id'),
+    /** Sync só importa transações com `occurred_on >= ` esta data (= data de corte + 1 dia). */
+    pluggySyncStartedOn: date('pluggy_sync_started_on', { mode: 'string' }),
+    /** Saldo informado pelo banco no último sync (informativo; o saldo do app continua calculado). */
+    bankBalanceCents: bigint('bank_balance_cents', { mode: 'number' }),
+    bankBalanceAt: timestamp('bank_balance_at', { withTimezone: true }),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    /** Reivindicação de sync em andamento (UPDATE condicional; expira em 10 min). */
+    syncClaimedAt: timestamp('sync_claimed_at', { withTimezone: true }),
+    syncStatus: accountSyncStatus('sync_status'),
+    /** Detalhe do último erro de sync — NUNCA logado nem enviado em push. */
+    syncError: text('sync_error'),
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
   },
@@ -45,5 +64,17 @@ export const financialAccounts = pgTable(
     uniqueIndex('financial_accounts_wallet_name_active_uq')
       .on(t.walletId, sql`lower(${t.name})`)
       .where(sql`${t.archivedAt} IS NULL`),
+    // Conta sincronizada nunca é a conta padrão (lançamento sem conta cairia nela).
+    check(
+      'financial_accounts_pluggy_not_default',
+      sql`${t.provider} <> 'pluggy' OR ${t.isDefault} = false`,
+    ),
+    // A mesma conta bancária não pode espelhar duas contas da carteira (contaria em dobro).
+    uniqueIndex('financial_accounts_wallet_pluggy_account_uq')
+      .on(t.walletId, t.pluggyAccountId)
+      .where(sql`${t.pluggyAccountId} IS NOT NULL`),
+    index('financial_accounts_wallet_pluggy_item_idx')
+      .on(t.walletId, t.pluggyItemId)
+      .where(sql`${t.pluggyItemId} IS NOT NULL`),
   ],
 );

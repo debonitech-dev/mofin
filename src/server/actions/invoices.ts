@@ -17,6 +17,7 @@ import {
   type ActivateCardCycleResult,
 } from '@/server/dal/cardInvoices';
 import { requireWalletContext, type WalletContext } from '@/server/dal/context';
+import { PluggyError } from '@/server/dal/pluggyCore';
 import { ZeroBasedError } from '@/server/dal/zeroBasedCore';
 import { createRateLimiter } from '@/server/security/ratelimit';
 import { logger } from '@/server/security/logger';
@@ -56,7 +57,12 @@ function fail(code: string, message = domainErrorMessage(code)): Failure {
 }
 
 function handleError(error: unknown, ctx: WalletContext, event: string): Failure {
-  if (error instanceof CardInvoiceError || error instanceof ZeroBasedError) {
+  // `PluggyError`: pagar fatura a partir de conta sincronizada (409 account_synced).
+  if (
+    error instanceof CardInvoiceError ||
+    error instanceof ZeroBasedError ||
+    error instanceof PluggyError
+  ) {
     return fail(error.code);
   }
   logger.error({ event, walletId: ctx.walletId, userId: ctx.userId });

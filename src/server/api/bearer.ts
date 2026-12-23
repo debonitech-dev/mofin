@@ -11,6 +11,7 @@ import {
   apiTooManyRequests,
   apiUnauthorized,
   cardInvoiceErrorResponse,
+  pluggyErrorResponse,
   zeroBasedErrorResponse,
   type ApiErrorBody,
 } from './respond';
@@ -141,7 +142,7 @@ type RouteContext<P> = { params: Promise<P> };
 
 /**
  * Envolve um Route Handler da API v1: autentica, exige escopo, converte
- * `CardInvoiceError`/`ZeroBasedError` na resposta padrão (status/code do erro), trata erros
+ * `CardInvoiceError`/`ZeroBasedError`/`PluggyError` na resposta padrão (status/code do erro), trata erros
  * inesperados (500 genérico + requestId) e registra a requisição no logger
  * (só campos da allowlist — nunca corpo, valores ou headers de auth).
  */
@@ -172,9 +173,11 @@ export function apiRoute<P = Record<string, never>>(
       // padrão com o code/mensagem do erro, não 500.
       // Idem para regras do orçamento base zero (ex.: 409 category_has_balance
       // ao arquivar categoria, 409 account_type_changes_budget).
-      const invoiceResponse = cardInvoiceErrorResponse(error) ?? zeroBasedErrorResponse(error);
-      if (invoiceResponse) {
-        response = invoiceResponse;
+      // Idem para a trava de conta sincronizada (409 account_synced).
+      const domainResponse =
+        cardInvoiceErrorResponse(error) ?? zeroBasedErrorResponse(error) ?? pluggyErrorResponse(error);
+      if (domainResponse) {
+        response = domainResponse;
       } else {
         logger.error({ event: 'api_unhandled_error', requestId, route: routeName, walletId, apiKeyId });
         response = apiError(500, 'internal_error', 'Erro interno. Tente novamente.');

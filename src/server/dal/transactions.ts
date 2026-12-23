@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { categories, financialAccounts, transactions, users } from '@/server/db/schema';
 import { checkPossibleDuplicate } from '@/server/import/dedup';
 import { getDefaultAccount } from './accounts';
+import { accountSyncedError, type PluggySyncOptions } from './pluggyCore';
 import {
   assertTransferNotManagedByInvoice,
   ensureInvoiceForDate,
@@ -227,13 +228,20 @@ export async function getTransaction(
   return row ? toView(row) : null;
 }
 
-async function assertAccountBelongsToWallet(ctx: WalletContext, accountId: string): Promise<void> {
+type AccountProvider = (typeof financialAccounts.$inferSelect)['provider'];
+
+/** Garante que a conta é da carteira e devolve o `provider` dela (trava de conta sincronizada). */
+async function assertAccountBelongsToWallet(
+  ctx: WalletContext,
+  accountId: string,
+): Promise<AccountProvider> {
   const [row] = await ctx.db
-    .select({ id: financialAccounts.id })
+    .select({ id: financialAccounts.id, provider: financialAccounts.provider })
     .from(financialAccounts)
     .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
     .limit(1);
   if (!row) throw new Error('Conta não encontrada.');
+  return row.provider;
 }
 
 /**
@@ -275,11 +283,15 @@ async function assertCategoryBelongsToWallet(
  * do mesmo jeito e o retorno ganha `possibleDuplicateOf`. O retorno continua
  * sendo um `Transaction` (campo extra opcional), então quem só usa a linha
  * criada não precisa mudar.
+ *
+ * Trava de conta sincronizada (Open Finance): conta resolvida — explícita OU
+ * inferida (padrão) — com `provider='pluggy'` ⇒ 409 `account_synced`, exceto
+ * com `options.internalPluggySync` (só o sync passa).
  */
 export async function createTransaction(
   ctx: WalletContext,
   input: NewTransactionInput,
-  options: { skipCategoryKindCheck?: boolean } = {},
+  options: { skipCategoryKindCheck?: boolean } & PluggySyncOptions = {},
 ): Promise<CreatedTransaction> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new Error('O valor do lançamento precisa ser maior que zero.');
@@ -290,14 +302,17 @@ export async function createTransaction(
 
   let accountId = input.accountId;
   let accountInferred = false;
+  let provider: AccountProvider;
   if (!accountId) {
     const defaultAccount = await getDefaultAccount(ctx);
     if (!defaultAccount) throw new Error('Nenhuma conta padrão configurada na carteira.');
     accountId = defaultAccount.id;
     accountInferred = true;
+    provider = defaultAccount.provider;
   } else {
-    await assertAccountBelongsToWallet(ctx, accountId);
+    provider = await assertAccountBelongsToWallet(ctx, accountId);
   }
+  if (provider === 'pluggy' && options.internalPluggySync !== true) throw accountSyncedError();
 
   if (input.categoryId) {
     // Checagem de tipo só para entrada direta (API v1 / Server Action). Os
@@ -393,6 +408,9 @@ export type CreatedTransaction = Transaction & { possibleDuplicateOf?: PossibleD
  * com os dados do novo; depois faz soft delete do novo.
  * Exige mesmo tipo e valor (a mesma regra da busca) para não virar um
  * "apagar qualquer coisa" disfarçado.
+ *
+ * Open Finance: se só um dos dois tem `source='pluggy'`, ele é o mantido
+ * (papéis invertidos internamente), recebendo categoria/notas do manual.
  */
 export async function mergeDuplicateTransaction(
   ctx: WalletContext,
@@ -423,9 +441,16 @@ export async function mergeDuplicateTransaction(
     if (lockedInvoices.some((i) => i.status === 'paid')) throw invoicePaidError();
 
     const rows = await selectPair().for('update');
-    const created = rows.find((r) => r.id === newId);
-    const existing = rows.find((r) => r.id === existingId);
+    let created = rows.find((r) => r.id === newId);
+    let existing = rows.find((r) => r.id === existingId);
     if (!created || !existing) throw new Error('Lançamento não encontrado.');
+    // Open Finance: o lado importado do banco (`source='pluggy'`) é sempre o
+    // sobrevivente — apagá-lo deixaria a conta espelho sem o lançamento real
+    // (o sync não o recria: a checagem de existência ignora `deleted_at`).
+    // Categoria/notas do lado manual são copiadas para ele abaixo.
+    if (created.source === 'pluggy' && existing.source !== 'pluggy') {
+      [created, existing] = [existing, created];
+    }
     if (created.type === 'transfer' || existing.type === 'transfer') {
       throw new Error('Transferências não podem ser mescladas.');
     }
@@ -440,7 +465,15 @@ export async function mergeDuplicateTransaction(
     const values: Partial<typeof transactions.$inferInsert> = {};
     if (!existing.categoryId && created.categoryId) values.categoryId = created.categoryId;
     if (!existing.notes && created.notes) values.notes = created.notes;
-    if (existing.accountInferred && !created.accountInferred) {
+    // Lançamento importado nunca muda de conta (espelho do banco).
+    if (existing.source !== 'pluggy' && existing.accountInferred && !created.accountInferred) {
+      // Nem um lançamento manual pode ser movido para dentro de conta sincronizada.
+      if (
+        created.accountId !== existing.accountId &&
+        (await assertAccountBelongsToWallet(txCtx, created.accountId)) === 'pluggy'
+      ) {
+        throw accountSyncedError();
+      }
       values.accountId = created.accountId;
       values.accountInferred = false;
       // Conta mudou: o vínculo de fatura do lançamento mantido acompanha a
@@ -492,11 +525,21 @@ export interface TransactionPatch {
  * `invoice_paid`). Fatura `closed` ⇒ a conta a pagar dela é recalculada na
  * mesma transação. Data/conta que saem do período da fatura atual ⇒ o
  * lançamento vai para a fatura aberta correspondente (ou para nenhuma).
+ *
+ * Trava de conta sincronizada (Open Finance), sem `options.internalPluggySync`:
+ * - lançamento importado (`source='pluggy'`) ou que está numa conta
+ *   `provider='pluggy'` só aceita mudança de categoria/descrição/observações
+ *   (conta, valor, data e horário são espelho do banco) ⇒ senão 409
+ *   `account_synced`. Campo enviado com o mesmo valor atual não conta como
+ *   mudança (o formulário da UI reenvia todos os campos);
+ * - QUALQUER lançamento cujo patch mude `accountId` para uma conta
+ *   `provider='pluggy'` ⇒ 409 `account_synced`.
  */
 export async function updateTransaction(
   ctx: WalletContext,
   transactionId: string,
   patch: TransactionPatch,
+  options: PluggySyncOptions = {},
 ): Promise<Transaction> {
   const [current] = await ctx.db
     .select()
@@ -519,7 +562,26 @@ export async function updateTransaction(
   ) {
     throw new Error('O valor do lançamento precisa ser maior que zero.');
   }
-  if (patch.accountId) await assertAccountBelongsToWallet(ctx, patch.accountId);
+  const newAccountId =
+    patch.accountId !== undefined && patch.accountId !== current.accountId ? patch.accountId : null;
+  const accountChanges = newAccountId !== null;
+  const targetProvider = newAccountId ? await assertAccountBelongsToWallet(ctx, newAccountId) : null;
+  if (options.internalPluggySync !== true) {
+    if (targetProvider === 'pluggy') throw accountSyncedError();
+    const mirrorFieldChanges =
+      accountChanges ||
+      (patch.amountCents !== undefined && patch.amountCents !== current.amountCents) ||
+      (patch.occurredOn !== undefined && patch.occurredOn !== current.occurredOn) ||
+      (patch.occurredAtTime !== undefined &&
+        (patch.occurredAtTime ?? null) !== (current.occurredAtTime ?? null));
+    if (
+      mirrorFieldChanges &&
+      (current.source === 'pluggy' ||
+        (await assertAccountBelongsToWallet(ctx, current.accountId)) === 'pluggy')
+    ) {
+      throw accountSyncedError();
+    }
+  }
   if (patch.categoryId) await assertCategoryBelongsToWallet(ctx, patch.categoryId, current.type);
 
   const values: Partial<typeof transactions.$inferInsert> = {};
@@ -731,10 +793,16 @@ export interface Transfer {
  * Cria uma transferência: duas linhas `type='transfer'` ligadas por
  * `transfer_group_id` (§2.3). Ver nota no topo do arquivo sobre a
  * convenção de id usada para saber qual perna é saída/entrada.
+ *
+ * Conta `provider='pluggy'` (Open Finance) como origem ou destino ⇒ 409
+ * `account_synced`, exceto com `options.internalPluggySync` — inclui o
+ * pagamento de fatura de cartão (`dal/bills.ts`), não suportado a partir de
+ * conta sincronizada nesta fase.
  */
 export async function createTransfer(
   ctx: WalletContext,
   input: NewTransferInput,
+  options: PluggySyncOptions = {},
 ): Promise<Transfer> {
   if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) {
     throw new Error('O valor da transferência precisa ser maior que zero.');
@@ -745,7 +813,11 @@ export async function createTransfer(
 
   const [fromAccount, toAccount] = await Promise.all([
     ctx.db
-      .select({ id: financialAccounts.id, name: financialAccounts.name })
+      .select({
+        id: financialAccounts.id,
+        name: financialAccounts.name,
+        provider: financialAccounts.provider,
+      })
       .from(financialAccounts)
       .where(
         and(
@@ -756,7 +828,11 @@ export async function createTransfer(
       .limit(1)
       .then((r) => r[0]),
     ctx.db
-      .select({ id: financialAccounts.id, name: financialAccounts.name })
+      .select({
+        id: financialAccounts.id,
+        name: financialAccounts.name,
+        provider: financialAccounts.provider,
+      })
       .from(financialAccounts)
       .where(
         and(
@@ -769,6 +845,12 @@ export async function createTransfer(
   ]);
   if (!fromAccount) throw new Error('Conta de origem não encontrada.');
   if (!toAccount) throw new Error('Conta de destino não encontrada.');
+  if (
+    options.internalPluggySync !== true &&
+    (fromAccount.provider === 'pluggy' || toAccount.provider === 'pluggy')
+  ) {
+    throw accountSyncedError();
+  }
 
   const transferGroupId = randomUUID();
   let outId = randomUUID();

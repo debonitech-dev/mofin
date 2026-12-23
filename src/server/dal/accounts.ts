@@ -3,6 +3,7 @@ import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { bills, cardInvoices, financialAccounts } from '@/server/db/schema';
 import { CardInvoiceError } from './cardInvoiceCore';
 import type { WalletContext } from './context';
+import { PluggyError } from './pluggyCore';
 import {
   getWalletBudgetMode,
   isInBudgetAccountType,
@@ -284,6 +285,15 @@ export async function updateAccount(
     }
 
     if (patch.isDefault === true && !current.isDefault) {
+      // Conta sincronizada (Open Finance) nunca é a padrão: lançamento sem
+      // conta informada cairia nela, furando a trava de `createTransaction`.
+      if (current.provider === 'pluggy') {
+        throw new PluggyError(
+          409,
+          'account_synced',
+          'Esta conta é sincronizada com o banco via Open Finance e não pode ser a conta padrão. Escolha outra conta como padrão.',
+        );
+      }
       await tx
         .update(financialAccounts)
         .set({ isDefault: false })

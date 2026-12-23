@@ -1,6 +1,6 @@
 /**
  * Mensagens amigáveis (pt-BR) para os `code` estáveis dos erros de domínio
- * do DAL (`CardInvoiceError`, `ZeroBasedError`), usadas pelas Server Actions.
+ * do DAL (`CardInvoiceError`, `ZeroBasedError`, `PluggyError`), usadas pelas Server Actions.
  *
  * As mensagens do DAL foram escritas para a API v1 (algumas citam rotas,
  * ex. "PATCH /api/v1/..."), então a UI NUNCA repassa `error.message` cru:
@@ -48,6 +48,9 @@ const DOMAIN_ERROR_MESSAGES: Record<string, string> = {
   invalid_amount: 'Valor inválido. Informe um valor maior que zero.',
   idempotency_key_conflict: 'Esta operação já foi enviada com outros dados. Feche o diálogo e tente de novo.',
   invalid_request: 'Dados inválidos. Atualize a página e tente de novo.',
+  // Open Finance (Pluggy)
+  account_synced:
+    'Esta conta é sincronizada com o banco: os lançamentos dela vêm automaticamente. Escolha outra conta, ou edite só a categoria, a descrição e as observações de um lançamento importado.',
 };
 
 export const GENERIC_ACTION_ERROR_MESSAGE = 'Não foi possível concluir a operação. Tente novamente.';

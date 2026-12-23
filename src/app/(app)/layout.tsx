@@ -12,6 +12,7 @@ import { RecurringMaterializer } from "@/components/recurring-materializer";
 import "@/server/auth";
 import { requireWalletContext } from "@/server/dal/context";
 import { getWalletSummary } from "@/server/dal/members";
+import { listUserWallets } from "@/server/dal/walletMembership";
 
 /**
  * Shell das rotas autenticadas (dashboard, lançamentos, contas, etc.).
@@ -22,11 +23,16 @@ import { getWalletSummary } from "@/server/dal/members";
  */
 async function AuthenticatedShell({ children }: { children: ReactNode }) {
   const ctx = await requireWalletContext();
-  const wallet = await getWalletSummary(ctx);
+  const [wallet, userWallets] = await Promise.all([getWalletSummary(ctx), listUserWallets(ctx.db, ctx.userId)]);
 
   return (
     <>
-      <AppHeader walletName={wallet.name} invoiceBadge={<CardInvoiceNavBadge />} />
+      <AppHeader
+        walletName={wallet.name}
+        walletId={wallet.id}
+        wallets={userWallets.map(({ id, name }) => ({ id, name }))}
+        invoiceBadge={<CardInvoiceNavBadge />}
+      />
       <Suspense fallback={null}>
         <RecurringMaterializer />
       </Suspense>

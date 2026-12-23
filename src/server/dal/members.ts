@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { isBootstrapOwnerEmail, tryNormalizeEmail, type SignInEligibility } from '@/server/auth/allowlist';
 import { getDb } from '@/server/db/client';
 import {
@@ -8,10 +8,12 @@ import {
   financialAccounts,
   users,
   walletInvitations,
+  walletMembers,
   wallets,
 } from '@/server/db/schema';
 import { seedDefaultCategories } from '@/server/db/seed/categories';
 import type { Database, WalletContext, WalletRole } from './context';
+import { isMemberOfWallet, listWalletMemberUsers } from './walletMembership';
 
 /**
  * Membros, convites, bootstrap da 1ª carteira e fatos da allowlist (§4.1,
@@ -198,12 +200,9 @@ export interface WalletMember {
   role: WalletRole;
 }
 
+/** Membros da carteira do contexto: home (`users.wallet_id`) + vínculos extras (`wallet_members`). */
 export async function listMembers(ctx: WalletContext): Promise<WalletMember[]> {
-  return ctx.db
-    .select({ id: users.id, name: users.name, email: users.email, role: users.role })
-    .from(users)
-    .where(eq(users.walletId, ctx.walletId))
-    .orderBy(asc(users.createdAt));
+  return listWalletMemberUsers(ctx.db, ctx.walletId);
 }
 
 export interface PendingInvitation {
@@ -287,22 +286,30 @@ export async function revokeInvitation(ctx: WalletContext, invitationId: string)
 export type RemoveMemberResult = 'removed' | 'forbidden' | 'not-found';
 
 /**
- * Remove um membro da carteira (§4.4.4 / §7.1), só owner, nunca a si mesmo:
- * zera `wallet_id`, apaga TODAS as sessões do usuário (logout imediato em
- * todos os dispositivos) e revoga as chaves de API dele nesta carteira.
+ * Remove um membro da carteira (§4.4.4 / §7.1), só owner, nunca a si mesmo.
+ * Membership via `isMemberOfWallet` (home OU vínculo extra):
+ * - home (`users.wallet_id`): zera `wallet_id` e apaga TODAS as sessões do
+ *   usuário (logout imediato em todos os dispositivos);
+ * - vínculo extra: apaga a linha de `wallet_members` — sem ela o seletor e o
+ *   cookie de carteira ativa deixam de dar acesso (cai na home).
+ * Nos dois casos revoga as chaves de API dele nesta carteira.
  */
 export async function removeMember(ctx: WalletContext, targetUserId: string): Promise<RemoveMemberResult> {
   if (ctx.role !== 'owner' || targetUserId === ctx.userId) return 'forbidden';
 
   return ctx.db.transaction(async (tx) => {
-    const removed = await tx
+    if (!(await isMemberOfWallet(tx, targetUserId, ctx.walletId))) return 'not-found';
+
+    const removedHome = await tx
       .update(users)
       .set({ walletId: null, role: 'member' })
       .where(and(eq(users.id, targetUserId), eq(users.walletId, ctx.walletId)))
       .returning({ id: users.id });
-    if (removed.length === 0) return 'not-found';
+    await tx
+      .delete(walletMembers)
+      .where(and(eq(walletMembers.userId, targetUserId), eq(walletMembers.walletId, ctx.walletId)));
 
-    await tx.delete(authSessions).where(eq(authSessions.userId, targetUserId));
+    if (removedHome.length > 0) await tx.delete(authSessions).where(eq(authSessions.userId, targetUserId));
     await tx
       .update(apiKeys)
       .set({ revokedAt: sql`now()` })
@@ -383,14 +390,56 @@ export async function createLinkedWallet(
   });
 }
 
+export type CreateAdditionalWalletResult =
+  | { kind: 'created'; walletId: string }
+  | { kind: 'forbidden'; reason: 'not_owner' | 'not_bootstrap_owner' };
+
+/**
+ * Cria uma carteira EXTRA do próprio usuário (ex.: condomínio), sem convite
+ * nem segundo e-mail: categorias padrão + conta "Carteira" e vínculo
+ * `wallet_members(role='owner')` para `ctx.userId`. `users.wallet_id` (home)
+ * não muda — a troca é pelo seletor (cookie). Mesmo gate de
+ * `createLinkedWallet`: só o owner principal (`bootstrapOwnerEmail`).
+ * `created_by_user_id` = criador, como nas vinculadas (§4.4.5).
+ */
+export async function createAdditionalWallet(
+  ctx: WalletContext,
+  name: string,
+  bootstrapOwnerEmail: string,
+): Promise<CreateAdditionalWalletResult> {
+  if (ctx.role !== 'owner') return { kind: 'forbidden', reason: 'not_owner' };
+  if (!(await isCurrentUserBootstrapOwner(ctx, bootstrapOwnerEmail))) {
+    return { kind: 'forbidden', reason: 'not_bootstrap_owner' };
+  }
+
+  return ctx.db.transaction(async (tx) => {
+    const [wallet] = await tx.insert(wallets).values({ name, createdByUserId: ctx.userId }).returning({ id: wallets.id });
+    if (!wallet) throw new Error('Failed to create additional wallet');
+
+    await seedDefaultCategories(tx, wallet.id);
+    await tx.insert(financialAccounts).values({ walletId: wallet.id, name: 'Carteira', type: 'cash', isDefault: true });
+    await tx.insert(walletMembers).values({ userId: ctx.userId, walletId: wallet.id, role: 'owner' });
+
+    return { kind: 'created', walletId: wallet.id };
+  });
+}
+
 export interface CreatedWallet {
   id: string;
   name: string;
   memberCount: number;
   pendingInvitationEmail: string | null;
+  /**
+   * Só apresentação (nenhuma checagem de acesso depende disto): `'extra'` se
+   * `ctx.userId` é membro dela via `wallet_members` (veio de
+   * `createAdditionalWallet`), `'linked'` se não (veio de `createLinkedWallet`
+   * — o criador nunca é membro, só quem aceita o convite). Usado em
+   * Configurações pra não rotular a carteira extra como "vinculada".
+   */
+  kind: 'extra' | 'linked';
 }
 
-/** Carteiras vinculadas que `ctx.userId` criou (excluindo a própria carteira dele). */
+/** Carteiras vinculadas + extras que `ctx.userId` criou (excluindo a própria carteira dele). */
 export async function listCreatedWallets(ctx: WalletContext): Promise<CreatedWallet[]> {
   const createdWallets = await ctx.db
     .select({ id: wallets.id, name: wallets.name })
@@ -400,12 +449,17 @@ export async function listCreatedWallets(ctx: WalletContext): Promise<CreatedWal
   if (createdWallets.length === 0) return [];
 
   const walletIds = createdWallets.map((w) => w.id);
-  const [members, pending] = await Promise.all([
+  const [members, extraMembers, pending, ownExtraMemberships] = await Promise.all([
     ctx.db
       .select({ walletId: users.walletId, count: sql<number>`count(*)::int` })
       .from(users)
       .where(inArray(users.walletId, walletIds))
       .groupBy(users.walletId),
+    ctx.db
+      .select({ walletId: walletMembers.walletId, count: sql<number>`count(*)::int` })
+      .from(walletMembers)
+      .where(inArray(walletMembers.walletId, walletIds))
+      .groupBy(walletMembers.walletId),
     ctx.db
       .select({ walletId: walletInvitations.walletId, email: walletInvitations.email })
       .from(walletInvitations)
@@ -417,14 +471,21 @@ export async function listCreatedWallets(ctx: WalletContext): Promise<CreatedWal
           gt(walletInvitations.expiresAt, sql`now()`),
         ),
       ),
+    ctx.db
+      .select({ walletId: walletMembers.walletId })
+      .from(walletMembers)
+      .where(and(inArray(walletMembers.walletId, walletIds), eq(walletMembers.userId, ctx.userId))),
   ]);
-  const memberCountByWallet = new Map(members.map((m) => [m.walletId, m.count]));
+  const memberCountByWallet = new Map<string | null, number>(members.map((m) => [m.walletId, m.count]));
+  for (const m of extraMembers) memberCountByWallet.set(m.walletId, (memberCountByWallet.get(m.walletId) ?? 0) + m.count);
   const pendingByWallet = new Map(pending.map((p) => [p.walletId, p.email]));
+  const ownExtraWalletIds = new Set(ownExtraMemberships.map((m) => m.walletId));
 
   return createdWallets.map((w) => ({
     id: w.id,
     name: w.name,
     memberCount: memberCountByWallet.get(w.id) ?? 0,
     pendingInvitationEmail: pendingByWallet.get(w.id) ?? null,
+    kind: ownExtraWalletIds.has(w.id) ? 'extra' : 'linked',
   }));
 }

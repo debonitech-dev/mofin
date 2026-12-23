@@ -63,6 +63,11 @@ const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional(),
   VAPID_SUBJECT: z.string().optional(),
   NEXT_PUBLIC_VAPID_PUBLIC_KEY: z.string().optional(),
+
+  // Open Finance / Pluggy (opcional por enquanto) — chave AES-256-GCM (32
+  // bytes em base64) das credenciais Passport dos usuários. Lida em
+  // server/security/pluggyCrypto.ts só quando uma credencial é cifrada/decifrada.
+  PLUGGY_CRED_KEY: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

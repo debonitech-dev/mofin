@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/server/db/client';
 import { pushSubscriptions, users } from '@/server/db/schema';
 import type { Database, WalletContext } from './context';
+import { isMemberOfWalletCondition } from './walletMembership';
 
 /**
  * Acesso a banco das notificações Web Push: inscrições por aparelho
@@ -120,7 +121,7 @@ export async function setPushEnabledForUser(ctx: WalletContext, userId: string, 
   await ctx.db
     .update(users)
     .set({ pushEnabled: enabled })
-    .where(and(eq(users.id, userId), eq(users.walletId, ctx.walletId)));
+    .where(and(eq(users.id, userId), isMemberOfWalletCondition(ctx.walletId)));
 }
 
 // ---------------------------------------------------------------------------
@@ -136,7 +137,7 @@ export interface PushTarget {
 }
 
 /**
- * Inscrições de todos os membros ATUAIS da carteira (`users.wallet_id`) com
+ * Inscrições de todos os membros ATUAIS da carteira (home ou vínculo extra) com
  * o interruptor ligado. Resolvido na hora do envio: membro removido ou que
  * desligou as notificações para de receber sem precisar de limpeza.
  */
@@ -151,7 +152,7 @@ export async function listWalletPushTargets(db: Database, walletId: string): Pro
     })
     .from(pushSubscriptions)
     .innerJoin(users, eq(users.id, pushSubscriptions.userId))
-    .where(and(eq(users.walletId, walletId), eq(users.pushEnabled, true)));
+    .where(and(isMemberOfWalletCondition(walletId), eq(users.pushEnabled, true)));
 }
 
 /** Nome de exibição dos autores (`users.name`); ausente ⇒ quem chama usa um genérico. */

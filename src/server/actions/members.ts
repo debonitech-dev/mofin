@@ -1,12 +1,15 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { auth } from '@/server/auth';
-import { requireWalletContext } from '@/server/dal/context';
+import { ACTIVE_WALLET_COOKIE, requireWalletContext } from '@/server/dal/context';
+import { isMemberOfWallet } from '@/server/dal/walletMembership';
 import {
   acceptPendingInvitation,
+  createAdditionalWallet,
   createBootstrapWallet,
   createLinkedWallet,
   inviteMember,
@@ -96,6 +99,56 @@ export async function createLinkedWalletAction(_prev: MemberFormState, formData:
             : 'Apenas o dono de uma carteira pode criar outra.',
       };
   }
+}
+
+/**
+ * Cria uma carteira extra do próprio usuário (ex.: condomínio), sem convite:
+ * ele vira owner dela via `wallet_members` e já passa a vê-la no seletor.
+ */
+export async function createAdditionalWalletAction(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const ctx = await requireWalletContext();
+  const name = z.string().trim().min(1).max(60).safeParse(formData.get('name'));
+  if (!name.success) return { error: 'Dê um nome à carteira (até 60 caracteres).' };
+
+  const result = await createAdditionalWallet(ctx, name.data, getEnv().BOOTSTRAP_OWNER_EMAIL);
+  if (result.kind === 'forbidden') {
+    return {
+      error:
+        result.reason === 'not_bootstrap_owner'
+          ? 'Apenas o owner principal pode criar novas carteiras.'
+          : 'Apenas o dono de uma carteira pode criar outra.',
+    };
+  }
+  logger.info({ event: 'additional_wallet_created', walletId: result.walletId, userId: ctx.userId });
+  revalidatePath('/', 'layout');
+  return { notice: 'Carteira criada. Troque para ela pelo seletor no topo da tela.' };
+}
+
+/**
+ * Troca a carteira ativa DESTE dispositivo (cookie httpOnly — nunca em
+ * `users`). `walletId` vem do cliente, então só é aceito se o usuário for
+ * membro dela (home ou vínculo extra); senão o cookie é apagado (cai na
+ * home). Sempre termina em `redirect` para não sobrar dado da carteira
+ * anterior no Router Cache do cliente.
+ */
+export async function switchWalletAction(walletId: string): Promise<void> {
+  const ctx = await requireWalletContext();
+  const jar = await cookies();
+  const id = uuid.safeParse(walletId);
+
+  if (id.success && (await isMemberOfWallet(ctx.db, ctx.userId, id.data))) {
+    jar.set(ACTIVE_WALLET_COOKIE, id.data, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 365,
+    });
+    logger.info({ event: 'active_wallet_switched', walletId: id.data, userId: ctx.userId });
+  } else {
+    jar.delete(ACTIVE_WALLET_COOKIE);
+  }
+  redirect('/dashboard');
 }
 
 export async function revokeInvitationAction(formData: FormData): Promise<void> {

@@ -1,6 +1,7 @@
 import 'server-only';
 import { NextResponse } from 'next/server';
 import { CardInvoiceError } from '@/server/dal/cardInvoiceCore';
+import { PluggyError } from '@/server/dal/pluggyCore';
 import { ZeroBasedError } from '@/server/dal/zeroBasedCore';
 
 /**
@@ -50,6 +51,15 @@ export function apiNotFound(message = 'Recurso não encontrado.'): NextResponse<
  */
 export function cardInvoiceErrorResponse(error: unknown): NextResponse<ApiErrorBody> | null {
   if (error instanceof CardInvoiceError) return apiError(error.status, error.code, error.message);
+  return null;
+}
+
+/**
+ * Converte um erro de regra do Open Finance (`PluggyError`, ex. 409
+ * `account_synced`) na resposta padrão. `null` para qualquer outro erro.
+ */
+export function pluggyErrorResponse(error: unknown): NextResponse<ApiErrorBody> | null {
+  if (error instanceof PluggyError) return apiError(error.status, error.code, error.message);
   return null;
 }
 

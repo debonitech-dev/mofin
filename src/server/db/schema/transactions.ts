@@ -49,6 +49,17 @@ export const transactions = pgTable(
      * ativo — nunca em pernas de transferência.
      */
     cardInvoiceId: uuid('card_invoice_id'),
+    /**
+     * Open Finance (Pluggy): lançamento manual que parece ser o mesmo que
+     * este importado (para o assistente perguntar/mesclar). Só marcação.
+     */
+    possibleDuplicateOfId: uuid('possible_duplicate_of_id'),
+    /**
+     * Open Finance (Pluggy): perna candidata de transferência entre duas
+     * contas sincronizadas da carteira (mesmo valor, tipos opostos, ±2 dias).
+     * Só marcação — não vira `transfer_group_id` automaticamente.
+     */
+    transferPairCandidateId: uuid('transfer_pair_candidate_id'),
     /** Soft delete. */
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: createdAtColumn(),
@@ -86,6 +97,16 @@ export const transactions = pgTable(
       name: 'transactions_api_key_fk',
       columns: [t.walletId, t.apiKeyId],
       foreignColumns: [apiKeys.walletId, apiKeys.id],
+    }),
+    foreignKey({
+      name: 'transactions_possible_duplicate_fk',
+      columns: [t.walletId, t.possibleDuplicateOfId],
+      foreignColumns: [t.walletId, t.id],
+    }),
+    foreignKey({
+      name: 'transactions_transfer_pair_candidate_fk',
+      columns: [t.walletId, t.transferPairCandidateId],
+      foreignColumns: [t.walletId, t.id],
     }),
 
     // Idempotência (§5.1): "AND deleted_at IS NULL" para que reativar após

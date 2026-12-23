@@ -2,8 +2,9 @@ import 'server-only';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { similarity } from '@/lib/text';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
-import { budgets, categories, financialAccounts, transactions, users } from '@/server/db/schema';
+import { budgets, categories, financialAccounts, transactions } from '@/server/db/schema';
 import type { NewTransactionInput, PossibleDuplicate, WalletContext } from './context';
+import { isMemberOfWallet } from './walletMembership';
 // Implementação de T2.2 (contrato fixado em T1.1) — não editar daqui.
 import { createTransaction, type Transaction } from './transactions';
 // Implementação de T3.6 (dono único de `dal/bills.ts`) — não duplicar aqui.
@@ -121,13 +122,8 @@ export async function listAccountNames(ctx: WalletContext): Promise<string[]> {
 }
 
 /** O usuário pertence à carteira do contexto? */
-export async function isWalletMember(ctx: WalletContext, userId: string): Promise<boolean> {
-  const [row] = await ctx.db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.id, userId), eq(users.walletId, ctx.walletId)))
-    .limit(1);
-  return Boolean(row);
+export function isWalletMember(ctx: WalletContext, userId: string): Promise<boolean> {
+  return isMemberOfWallet(ctx.db, userId, ctx.walletId);
 }
 
 // ---------------------------------------------------------------------------

@@ -134,6 +134,20 @@
       "when": 1798003083960,
       "tag": "0018_zero_based_budget",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798043881384,
+      "tag": "0019_pluggy_open_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798047511497,
+      "tag": "0020_wallet_members",
+      "breakpoints": true
     }
   ]
 }

@@ -28,6 +28,25 @@ export const transactionSource = pgEnum('transaction_source', [
   'import_csv',
   'import_ofx',
   'recurring',
+  /** Importado do banco via Open Finance (Pluggy) — só o sync cria (ver `dal/pluggyCore.ts`). */
+  'pluggy',
+]);
+
+/** Origem de uma conta financeira: `pluggy` = espelho de conta bancária via Open Finance. */
+export const accountProvider = pgEnum('account_provider', ['manual', 'pluggy']);
+
+/** Resultado do último sync de uma conta `provider='pluggy'`. */
+export const accountSyncStatus = pgEnum('account_sync_status', ['ok', 'error', 'login_required']);
+
+/**
+ * Estado de uma conexão Pluggy (`pluggy_connections`). O limite de 5 conexões
+ * por usuário conta só `active`; `disconnected` = desvinculada pelo usuário.
+ */
+export const pluggyConnectionStatus = pgEnum('pluggy_connection_status', [
+  'active',
+  'login_required',
+  'error',
+  'disconnected',
 ]);
 
 export const billStatus = pgEnum('bill_status', ['pending', 'paid', 'canceled']);

@@ -4,6 +4,7 @@ import { users, walletPhoneContacts, wallets } from '@/server/db/schema';
 import { logger } from '@/server/security/logger';
 import { isUniqueViolation } from './apiV1';
 import type { WalletContext } from './context';
+import { isMemberOfWallet, isMemberOfWalletCondition, listWalletMemberUsers } from './walletMembership';
 
 /**
  * Telefones de WhatsApp → membro da carteira (`wallet_phone_contacts`).
@@ -81,13 +82,8 @@ export async function canManagePhoneContacts(ctx: WalletContext, walletId: strin
   return Boolean(wallet);
 }
 
-async function isMemberOf(ctx: WalletContext, walletId: string, userId: string): Promise<boolean> {
-  const [row] = await ctx.db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(eq(users.id, userId), eq(users.walletId, walletId)))
-    .limit(1);
-  return Boolean(row);
+function isMemberOf(ctx: WalletContext, walletId: string, userId: string): Promise<boolean> {
+  return isMemberOfWallet(ctx.db, userId, walletId);
 }
 
 async function getById(ctx: WalletContext, walletId: string, id: string): Promise<PhoneContactView | null> {
@@ -128,8 +124,14 @@ export async function findPhoneContact(ctx: WalletContext, rawPhone: string): Pr
   const rows = await ctx.db
     .select(viewColumns)
     .from(walletPhoneContacts)
-    .innerJoin(users, and(eq(users.id, walletPhoneContacts.userId), eq(users.walletId, walletPhoneContacts.walletId)))
-    .where(and(eq(walletPhoneContacts.walletId, ctx.walletId), inArray(walletPhoneContacts.phoneNumber, candidates)));
+    .innerJoin(users, eq(users.id, walletPhoneContacts.userId))
+    .where(
+      and(
+        eq(walletPhoneContacts.walletId, ctx.walletId),
+        inArray(walletPhoneContacts.phoneNumber, candidates),
+        isMemberOfWalletCondition(ctx.walletId),
+      ),
+    );
 
   // Correspondência exata tem prioridade sobre a variante do 9º dígito.
   return rows.find((r) => r.phoneNumber === phone) ?? rows[0] ?? null;
@@ -223,9 +225,6 @@ export async function listMembersForPhoneContacts(
   walletId: string,
 ): Promise<{ id: string; name: string | null; email: string }[]> {
   if (!(await canManagePhoneContacts(ctx, walletId))) return [];
-  return ctx.db
-    .select({ id: users.id, name: users.name, email: users.email })
-    .from(users)
-    .where(eq(users.walletId, walletId))
-    .orderBy(asc(users.createdAt));
+  const members = await listWalletMemberUsers(ctx.db, walletId);
+  return members.map(({ id, name, email }) => ({ id, name, email }));
 }
