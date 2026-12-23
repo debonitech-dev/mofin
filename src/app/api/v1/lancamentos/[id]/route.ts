@@ -57,6 +57,9 @@ export const PATCH = apiRoute<{ id: string }>('v1.lancamentos.update', 'transact
     if (error instanceof Error && error.message === 'Categoria não encontrada.') {
       return apiError(422, 'category_not_found', 'category_id não encontrada.');
     }
+    if (error instanceof Error && error.message.includes('não pode usar uma categoria de')) {
+      return apiError(422, 'category_kind_mismatch', error.message);
+    }
     if (error instanceof Error && error.message === 'Use updateTransfer para editar uma transferência.') {
       return apiError(409, 'not_editable', 'Transferências não podem ser editadas por aqui.');
     }

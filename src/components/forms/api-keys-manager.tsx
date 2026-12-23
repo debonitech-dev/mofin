@@ -35,6 +35,8 @@ const SCOPE_OPTIONS = [
   { value: "reports:read", label: "Consultar resumos e orçamentos", defaultChecked: true },
   { value: "bills:read", label: "Consultar contas a pagar", defaultChecked: false },
   { value: "bills:write", label: "Criar e marcar contas a pagar como pagas", defaultChecked: false },
+  { value: "invoices:read", label: "Consultar faturas de cartão", defaultChecked: false },
+  { value: "invoices:write", label: "Ativar ciclo, fechar, reabrir e pagar faturas de cartão", defaultChecked: false },
   { value: "accounts:read", label: "Consultar contas e cartões", defaultChecked: false },
   { value: "accounts:write", label: "Criar e editar contas e cartões", defaultChecked: false },
   { value: "categories:read", label: "Consultar categorias", defaultChecked: false },

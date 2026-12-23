@@ -1,8 +1,10 @@
 import 'server-only';
 import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { categories } from '@/server/db/schema';
+import { todayIso } from '@/server/api/schemas';
 import { normalizeCategoryName } from '@/server/db/seed/categories';
 import type { WalletContext } from './context';
+import { assertCategoryArchiveAllowed, assertCategoryHierarchyChangeAllowed } from './zeroBased';
 
 /**
  * CRUD de categorias (§2.2 `categories`): hierarquia simples (um nível de
@@ -190,11 +192,23 @@ export async function updateCategory(
     values.parentId = patch.parentId;
   }
 
-  const [row] = await ctx.db
-    .update(categories)
-    .set(values)
-    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
-    .returning();
+  // Orçamento base zero: trocar o pai muda o envelope do gasto histórico —
+  // a checagem (com a trava da carteira) roda na mesma transação do update.
+  const parentChanged = patch.parentId !== undefined && patch.parentId !== current.parentId;
+  const [row] = await ctx.db.transaction(async (tx) => {
+    if (parentChanged) {
+      await assertCategoryHierarchyChangeAllowed({ ...ctx, db: tx }, [
+        categoryId,
+        current.parentId,
+        patch.parentId,
+      ]);
+    }
+    return tx
+      .update(categories)
+      .set(values)
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
+      .returning();
+  });
   if (!row) throw new Error('Categoria não encontrada.');
   return row;
 }
@@ -206,6 +220,8 @@ export async function archiveCategory(ctx: WalletContext, categoryId: string): P
   if (current.isSystem) throw new Error('Categorias do sistema não podem ser arquivadas.');
 
   await ctx.db.transaction(async (tx) => {
+    // Orçamento base zero: recusa arquivar envelope com saldo/alocações (409).
+    await assertCategoryArchiveAllowed({ ...ctx, db: tx }, current, todayIso());
     await tx
       .update(categories)
       .set({ archivedAt: new Date() })
@@ -220,12 +236,16 @@ export async function archiveCategory(ctx: WalletContext, categoryId: string): P
 
 /** Reverte o arquivamento de uma categoria. */
 export async function unarchiveCategory(ctx: WalletContext, categoryId: string): Promise<void> {
-  const [row] = await ctx.db
-    .update(categories)
-    .set({ archivedAt: null })
-    .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
-    .returning({ id: categories.id });
-  if (!row) throw new Error('Categoria não encontrada.');
+  const current = await getCategory(ctx, categoryId);
+  if (!current) throw new Error('Categoria não encontrada.');
+  await ctx.db.transaction(async (tx) => {
+    // Desarquivar devolve o gasto histórico ao envelope (dela ou do pai).
+    await assertCategoryHierarchyChangeAllowed({ ...ctx, db: tx }, [categoryId, current.parentId]);
+    await tx
+      .update(categories)
+      .set({ archivedAt: null })
+      .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)));
+  });
 }
 
 void sql; // mantém `sql` disponível para extensões futuras sem warning de import não usado quando não há outro uso direto

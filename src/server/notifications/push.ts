@@ -115,6 +115,21 @@ export function buildPushPayload(event: NotificationEvent, authorNames: Map<stri
         url: '/contas-a-pagar',
       };
     }
+    case 'card_invoice_closed': {
+      const [, month, day] = event.dueDate.split('-');
+      if (event.status === 'paid') {
+        return {
+          title: 'Fatura fechada',
+          body: `Fatura do ${event.accountName} fechou sem valor a pagar`,
+          url: '/contas-a-pagar',
+        };
+      }
+      return {
+        title: 'Fatura fechada',
+        body: `Fatura do ${event.accountName} fechou em ${formatCents(event.totalCents)}, vence em ${day}/${month}`,
+        url: '/contas-a-pagar',
+      };
+    }
     case 'recurring_batch': {
       const lines: string[] = [];
       if (event.createdCount > 0) {
@@ -148,13 +163,15 @@ export function buildPushPayload(event: NotificationEvent, authorNames: Map<stri
  * - um "lançamento criado" que é o próprio lançamento de uma baixa
  *   (`bill_paid.paidTransactionId`) é descartado — fica só a baixa (a
  *   supressão em `markBillStatus` já evita isso; aqui é a segunda trava);
- * - vários `recurring_batch` da mesma carteira viram um só (somando).
+ * - vários `recurring_batch` da mesma carteira viram um só (somando);
+ * - `card_invoice_closed` repetido para a mesma fatura vira um só.
  */
 export function dedupeNotificationEvents(events: readonly NotificationEvent[]): NotificationEvent[] {
   const paidTransactionIds = new Set(
     events.flatMap((e) => (e.kind === 'bill_paid' ? [`${e.walletId}:${e.paidTransactionId}`] : [])),
   );
   const batches = new Map<string, Extract<NotificationEvent, { kind: 'recurring_batch' }>>();
+  const closedInvoices = new Set<string>();
   const result: NotificationEvent[] = [];
   for (const event of events) {
     if (
@@ -162,6 +179,14 @@ export function dedupeNotificationEvents(events: readonly NotificationEvent[]): 
       event.action === 'created' &&
       paidTransactionIds.has(`${event.walletId}:${event.transactionId}`)
     ) {
+      continue;
+    }
+    if (event.kind === 'card_invoice_closed') {
+      // Um único aviso por fatura, mesmo se registrado duas vezes.
+      const key = `${event.walletId}:${event.invoiceId}`;
+      if (closedInvoices.has(key)) continue;
+      closedInvoices.add(key);
+      result.push(event);
       continue;
     }
     if (event.kind === 'recurring_batch') {
@@ -250,7 +275,7 @@ export async function flushNotificationEvents(sink: { db?: Database; events?: No
 
     const events = dedupeNotificationEvents(pending);
     const actorIds = [
-      ...new Set(events.flatMap((e) => (e.kind === 'recurring_batch' ? [] : [e.actorId]))),
+      ...new Set(events.flatMap((e) => (e.kind === 'recurring_batch' || !e.actorId ? [] : [e.actorId]))),
     ];
     const authorNames = await getUserDisplayNames(db, actorIds);
 

@@ -11,10 +11,12 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { createdAtColumn, idColumn, updatedAtColumn } from './_columns';
 import { users } from './auth';
+import { cardInvoices } from './cardInvoices';
 import { categories } from './categories';
 import { debts } from './debts';
 import { billStatus, recurringFrequency } from './enums';
@@ -78,6 +80,14 @@ export const bills = pgTable(
     /** Opcional: parcela mensal de uma dívida (ver `debts`) — próxima parcela gerada ao pagar tem valor recalculado, não copiado. */
     debtId: uuid('debt_id'),
     /**
+     * Opcional: conta gerada pelo fechamento de uma fatura de cartão (ver
+     * `schema/cardInvoices.ts`). Pagar essa conta cria uma TRANSFERÊNCIA
+     * (conta de origem → cartão), nunca uma despesa — as compras já contaram
+     * como despesa. `account_id` aqui é só a conta de origem SUGERIDA (nunca
+     * o próprio cartão); `auto_pay` é sempre `false`.
+     */
+    cardInvoiceId: uuid('card_invoice_id'),
+    /**
      * Débito automático (pix automático): ao chegar o vencimento, a conta é
      * paga sozinha (cron/fallback — ver `dal/bills.ts` `autoPayDueBills`),
      * sem exigir ação manual. Exige `accountId` preenchido — sem conta, a
@@ -121,7 +131,16 @@ export const bills = pgTable(
       columns: [t.walletId, t.debtId],
       foreignColumns: [debts.walletId, debts.id],
     }),
+    foreignKey({
+      name: 'bills_card_invoice_fk',
+      columns: [t.walletId, t.cardInvoiceId],
+      foreignColumns: [cardInvoices.walletId, cardInvoices.id],
+    }),
     unique('bills_wallet_id_id_uq').on(t.walletId, t.id),
+    // No máximo 1 conta a pagar por fatura.
+    uniqueIndex('bills_card_invoice_uq')
+      .on(t.cardInvoiceId)
+      .where(sql`${t.cardInvoiceId} IS NOT NULL`),
     // Consulta de pendências (o Kafas faz polling nisso).
     index('bills_wallet_status_due_idx').on(t.walletId, t.status, t.dueDate),
     // Série de uma conta recorrente, em ordem de vencimento.

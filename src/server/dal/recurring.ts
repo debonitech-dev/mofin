@@ -6,6 +6,7 @@ import { categories, financialAccounts, recurringRules, wallets } from '@/server
 import { logger } from '@/server/security/logger';
 import { isUniqueViolation } from './apiV1';
 import { autoPayDueBills } from './bills';
+import { closeDueCardInvoices, type CardInvoiceView } from './cardInvoices';
 import type { Database, WalletContext } from './context';
 import { createTransaction } from './transactions';
 
@@ -329,6 +330,12 @@ export interface MaterializeResult {
   rulesProcessed: number;
   /** Contas com `auto_pay` pagas sozinhas nesta chamada (ver `dal/bills.ts` `autoPayDueBills`). */
   autoPaid: number;
+  /**
+   * Faturas de cartão fechadas automaticamente nesta chamada (ver
+   * `dal/cardInvoices.ts` `closeDueCardInvoices`) — o orquestrador monta 1
+   * evento push `card_invoice_closed` por fatura.
+   */
+  closedInvoices: CardInvoiceView[];
 }
 
 /**
@@ -410,14 +417,23 @@ export async function materializeDueRecurring(
       .where(and(eq(recurringRules.walletId, ctx.walletId), eq(recurringRules.id, rule.id)));
   }
 
+  // Fechamento automático de faturas de cartão (só cartões com ciclo ativo).
+  // Isolado: uma falha aqui não impede a baixa automática das contas.
+  let closedInvoices: CardInvoiceView[] = [];
+  try {
+    closedInvoices = await closeDueCardInvoices(ctx, today);
+  } catch {
+    logger.error({ event: 'card_invoice_close_due_failed', walletId: ctx.walletId });
+  }
+
   const { paid: autoPaid } = await autoPayDueBills(ctx, today);
 
-  return { created, rulesProcessed: rules.length, autoPaid };
+  return { created, rulesProcessed: rules.length, autoPaid, closedInvoices };
 }
 
 /** Resultado do cron global: totais + o resultado por carteira (para o resumo push por carteira). */
 export interface AllWalletsMaterializeResult extends MaterializeResult {
-  perWallet: Array<{ walletId: string; created: number; autoPaid: number }>;
+  perWallet: Array<{ walletId: string; created: number; autoPaid: number; closedInvoices: CardInvoiceView[] }>;
 }
 
 /**
@@ -435,6 +451,7 @@ export async function materializeDueRecurringForAllWallets(
   let created = 0;
   let rulesProcessed = 0;
   let autoPaid = 0;
+  const closedInvoices: CardInvoiceView[] = [];
   const perWallet: AllWalletsMaterializeResult['perWallet'] = [];
   for (const wallet of walletRows) {
     // `userId` é sempre sobrescrito por regra dentro de `materializeDueRecurring`
@@ -447,7 +464,13 @@ export async function materializeDueRecurringForAllWallets(
       created += result.created;
       rulesProcessed += result.rulesProcessed;
       autoPaid += result.autoPaid;
-      perWallet.push({ walletId: wallet.id, created: result.created, autoPaid: result.autoPaid });
+      closedInvoices.push(...result.closedInvoices);
+      perWallet.push({
+        walletId: wallet.id,
+        created: result.created,
+        autoPaid: result.autoPaid,
+        closedInvoices: result.closedInvoices,
+      });
     } catch {
       // Isola falhas por carteira: uma regra/conta com dado inválido numa
       // carteira nunca pode travar o cron global e deixar as demais
@@ -455,7 +478,7 @@ export async function materializeDueRecurringForAllWallets(
       logger.error({ event: 'cron_wallet_failed', walletId: wallet.id });
     }
   }
-  return { created, rulesProcessed, autoPaid, perWallet };
+  return { created, rulesProcessed, autoPaid, closedInvoices, perWallet };
 }
 
 /**

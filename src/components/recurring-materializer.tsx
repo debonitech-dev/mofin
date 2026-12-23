@@ -1,4 +1,5 @@
 import { todayIso } from "@/server/api/schemas";
+import { invoiceClosedEvent } from "@/server/dal/cardInvoices";
 import { recordNotificationEvent, requireWalletContext } from "@/server/dal/context";
 import { materializeDueRecurring } from "@/server/dal/recurring";
 import { logger } from "@/server/security/logger";
@@ -52,6 +53,11 @@ export async function RecurringMaterializer(): Promise<null> {
         createdCount: result.created,
         autoPaidCount: result.autoPaid,
       });
+    }
+    // Faturas fechadas automaticamente: 1 evento por fatura (o fechamento
+    // concorrente do cron não duplica — só quem fechou de fato recebe a fatura).
+    for (const invoice of result.closedInvoices) {
+      recordNotificationEvent(ctx, invoiceClosedEvent(ctx.walletId, null, invoice));
     }
   } catch {
     logger.error({ event: "recurring_fallback_error", walletId: ctx.walletId });

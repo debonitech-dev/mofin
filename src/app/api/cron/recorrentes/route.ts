@@ -2,6 +2,7 @@ import 'server-only';
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { todayIso } from '@/server/api/schemas';
+import { invoiceClosedEvent } from '@/server/dal/cardInvoices';
 import type { NotificationEvent } from '@/server/dal/context';
 import { runCronMaterialization } from '@/server/dal/recurring';
 import { scheduleNotificationFlush } from '@/server/notifications/schedule';
@@ -36,20 +37,27 @@ export async function GET(request: Request): Promise<Response> {
   // escritas individuais do lote não registram evento (ver
   // `createTransaction` com `source: 'recurring'` e `autoPayDueBills`).
   // Enviado via `after()`, depois da resposta.
-  const events: NotificationEvent[] = result.perWallet
-    .filter((w) => w.created > 0 || w.autoPaid > 0)
-    .map((w): NotificationEvent => ({
-      kind: 'recurring_batch',
-      walletId: w.walletId,
-      createdCount: w.created,
-      autoPaidCount: w.autoPaid,
-    }));
+  // Faturas de cartão fechadas automaticamente: 1 evento por fatura.
+  const events: NotificationEvent[] = result.perWallet.flatMap((w): NotificationEvent[] => [
+    ...(w.created > 0 || w.autoPaid > 0
+      ? [
+          {
+            kind: 'recurring_batch' as const,
+            walletId: w.walletId,
+            createdCount: w.created,
+            autoPaidCount: w.autoPaid,
+          },
+        ]
+      : []),
+    ...w.closedInvoices.map((invoice) => invoiceClosedEvent(w.walletId, null, invoice)),
+  ]);
   scheduleNotificationFlush({ events });
   logger.info({
     event: 'cron_recurring',
     route: 'cron.recorrentes',
     count: result.created,
     autoPaid: result.autoPaid,
+    closedInvoices: result.closedInvoices.length,
   });
 
   return NextResponse.json({
@@ -57,6 +65,7 @@ export async function GET(request: Request): Promise<Response> {
     created: result.created,
     rulesProcessed: result.rulesProcessed,
     autoPaid: result.autoPaid,
+    closedInvoices: result.closedInvoices.length,
   });
 }
 

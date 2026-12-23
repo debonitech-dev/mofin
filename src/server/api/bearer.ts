@@ -6,7 +6,14 @@ import { type ApiScope, getApiDatabase, touchApiKeyLastUsed, verifyApiKey } from
 import { scheduleNotificationFlush } from '@/server/notifications/schedule';
 import { logger } from '@/server/security/logger';
 import { createRateLimiter, type RateLimiter } from '@/server/security/ratelimit';
-import { apiError, apiTooManyRequests, apiUnauthorized, type ApiErrorBody } from './respond';
+import {
+  apiError,
+  apiTooManyRequests,
+  apiUnauthorized,
+  cardInvoiceErrorResponse,
+  zeroBasedErrorResponse,
+  type ApiErrorBody,
+} from './respond';
 
 /**
  * Autenticação Bearer da API v1 (§3.3 / §7.3 / §7.4).
@@ -133,7 +140,8 @@ export async function authenticateApiRequest(
 type RouteContext<P> = { params: Promise<P> };
 
 /**
- * Envolve um Route Handler da API v1: autentica, exige escopo, trata erros
+ * Envolve um Route Handler da API v1: autentica, exige escopo, converte
+ * `CardInvoiceError`/`ZeroBasedError` na resposta padrão (status/code do erro), trata erros
  * inesperados (500 genérico + requestId) e registra a requisição no logger
  * (só campos da allowlist — nunca corpo, valores ou headers de auth).
  */
@@ -158,9 +166,19 @@ export function apiRoute<P = Record<string, never>>(
         apiKeyId = result.auth.ctx.apiKeyId;
         response = await handler(request, result.auth, await context.params);
       }
-    } catch {
-      logger.error({ event: 'api_unhandled_error', requestId, route: routeName, walletId, apiKeyId });
-      response = apiError(500, 'internal_error', 'Erro interno. Tente novamente.');
+    } catch (error) {
+      // Regra de fatura de cartão violada em qualquer rota (ex.: editar a
+      // transferência de pagamento ⇒ 409 managed_by_invoice): resposta
+      // padrão com o code/mensagem do erro, não 500.
+      // Idem para regras do orçamento base zero (ex.: 409 category_has_balance
+      // ao arquivar categoria, 409 account_type_changes_budget).
+      const invoiceResponse = cardInvoiceErrorResponse(error) ?? zeroBasedErrorResponse(error);
+      if (invoiceResponse) {
+        response = invoiceResponse;
+      } else {
+        logger.error({ event: 'api_unhandled_error', requestId, route: routeName, walletId, apiKeyId });
+        response = apiError(500, 'internal_error', 'Erro interno. Tente novamente.');
+      }
     }
 
     response.headers.set('X-Request-Id', requestId);

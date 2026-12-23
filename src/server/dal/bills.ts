@@ -1,10 +1,16 @@
 import 'server-only';
-import { and, asc, eq, gte, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lt, lte, sql } from 'drizzle-orm';
 import { addToIsoDate } from '@/server/api/schemas';
-import { billRecurrences, bills, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
+import { billRecurrences, bills, cardInvoices, categories, debts, financialAccounts, transactions } from '@/server/db/schema';
+import {
+  INVALID_SOURCE_ACCOUNT_TYPES,
+  invalidSourceAccountError,
+  lockInvoice,
+  managedByInvoiceError,
+} from './cardInvoiceCore';
 import { recordNotificationEvent, type NewTransactionInput, type WalletContext } from './context';
 import { installmentAmountFor, nextDebtDueDate, updateDebt } from './debts';
-import { createTransaction } from './transactions';
+import { createTransaction, createTransfer } from './transactions';
 
 /**
  * CRUD de "Contas a pagar" (§2.2 `bills`, §3.3, §8 T3.6 — escopo Kafas).
@@ -44,6 +50,8 @@ export interface BillView {
   autoPay: boolean;
   /** Parcela mensal de uma dívida (ver `dal/debts.ts`), se houver. */
   debtId: string | null;
+  /** Conta gerada pelo fechamento de uma fatura de cartão (ver `dal/cardInvoices.ts`), se houver. */
+  cardInvoiceId: string | null;
 }
 
 const billColumns = {
@@ -61,6 +69,7 @@ const billColumns = {
   recurrenceId: bills.recurrenceId,
   autoPay: bills.autoPay,
   debtId: bills.debtId,
+  cardInvoiceId: bills.cardInvoiceId,
 };
 
 type BillRow = {
@@ -78,6 +87,7 @@ type BillRow = {
   recurrenceId: string | null;
   autoPay: boolean;
   debtId: string | null;
+  cardInvoiceId: string | null;
 };
 
 function toBillView(r: BillRow, today: string): BillView {
@@ -96,6 +106,7 @@ function toBillView(r: BillRow, today: string): BillView {
     recurrenceId: r.recurrenceId,
     autoPay: r.autoPay,
     debtId: r.debtId,
+    cardInvoiceId: r.cardInvoiceId,
   };
 }
 
@@ -126,6 +137,37 @@ async function assertCategoryBelongsToWallet(ctx: WalletContext, categoryId: str
     .where(and(eq(categories.walletId, ctx.walletId), eq(categories.id, categoryId)))
     .limit(1);
   if (!row) throw new Error('Categoria não encontrada.');
+}
+
+/**
+ * Conta de origem válida para pagar uma fatura: existe na carteira, não é o
+ * próprio cartão nem cartão/vale (`INVALID_SOURCE_ACCOUNT_TYPES`). Inválida ⇒
+ * 422 `invalid_source_account` (todos os caminhos: API, PATCH /bills, UI).
+ */
+async function assertValidInvoiceSourceAccount(ctx: WalletContext, accountId: string, cardAccountId: string): Promise<void> {
+  const [row] = await ctx.db
+    .select({ id: financialAccounts.id, type: financialAccounts.type })
+    .from(financialAccounts)
+    .where(and(eq(financialAccounts.walletId, ctx.walletId), eq(financialAccounts.id, accountId)))
+    .limit(1);
+  if (
+    !row ||
+    row.id === cardAccountId ||
+    (INVALID_SOURCE_ACCOUNT_TYPES as readonly string[]).includes(row.type)
+  ) {
+    throw invalidSourceAccountError();
+  }
+}
+
+/** Fatura de uma bill (o cartão é `card_invoices.account_id`). */
+async function invoiceCardAccountId(ctx: WalletContext, invoiceId: string): Promise<string> {
+  const [row] = await ctx.db
+    .select({ accountId: cardInvoices.accountId })
+    .from(cardInvoices)
+    .where(and(eq(cardInvoices.walletId, ctx.walletId), eq(cardInvoices.id, invoiceId)))
+    .limit(1);
+  if (!row) throw new Error('Fatura não encontrada.');
+  return row.accountId;
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +380,16 @@ export interface BillPatch {
   autoPay?: boolean;
 }
 
-/** Edita os campos de uma conta a pagar ainda pendente. Lança se não existir/já estiver paga/cancelada. */
+/**
+ * Edita os campos de uma conta a pagar ainda pendente. Lança se não
+ * existir/já estiver paga/cancelada.
+ *
+ * Conta de fatura de cartão (`card_invoice_id`): valor, vencimento e débito
+ * automático são gerenciados pela fatura (409 `managed_by_invoice`); só
+ * descrição, categoria e a conta de origem SUGERIDA podem mudar — esta
+ * validada (422 `invalid_source_account`). Vale para todo chamador (API,
+ * Server Action, metas/dívidas).
+ */
 export async function updateBill(ctx: WalletContext, id: string, patch: BillPatch): Promise<Bill> {
   if (patch.amountCents !== undefined && (!Number.isSafeInteger(patch.amountCents) || patch.amountCents <= 0)) {
     throw new Error('O valor da conta precisa ser maior que zero.');
@@ -347,6 +398,17 @@ export async function updateBill(ctx: WalletContext, id: string, patch: BillPatc
   if (patch.accountId) await assertAccountBelongsToWallet(ctx, patch.accountId);
 
   return ctx.db.transaction(async (tx) => {
+    const txCtx: WalletContext = { ...ctx, db: tx };
+    // Ordem de travas (ver `dal/cardInvoiceCore.ts`): lê a bill sem trava,
+    // trava a fatura (se houver) e só então trava e revalida a bill.
+    const [preview] = await tx
+      .select({ cardInvoiceId: bills.cardInvoiceId })
+      .from(bills)
+      .where(and(eq(bills.id, id), eq(bills.walletId, ctx.walletId)))
+      .limit(1);
+    if (!preview) throw new Error('Conta a pagar não encontrada.');
+    if (preview.cardInvoiceId) await lockInvoice(txCtx, preview.cardInvoiceId);
+
     const [current] = await tx
       .select()
       .from(bills)
@@ -354,7 +416,17 @@ export async function updateBill(ctx: WalletContext, id: string, patch: BillPatc
       .for('update')
       .limit(1);
     if (!current) throw new Error('Conta a pagar não encontrada.');
+    if (current.cardInvoiceId !== preview.cardInvoiceId) throw new Error('Conta a pagar mudou. Tente novamente.');
     if (current.status !== 'pending') throw new Error('Só é possível editar uma conta pendente.');
+
+    if (current.cardInvoiceId) {
+      if (patch.amountCents !== undefined || patch.dueDate !== undefined || patch.autoPay === true) {
+        throw managedByInvoiceError();
+      }
+      if (patch.accountId) {
+        await assertValidInvoiceSourceAccount(txCtx, patch.accountId, await invoiceCardAccountId(txCtx, current.cardInvoiceId));
+      }
+    }
 
     const resolvedAutoPay = patch.autoPay ?? current.autoPay;
     const resolvedAccountId = patch.accountId !== undefined ? patch.accountId : current.accountId;
@@ -401,6 +473,8 @@ export async function editBillAmount(ctx: WalletContext, billId: string, amountC
   const bill = await getBill(ctx, billId, today);
   if (!bill) return { outcome: 'not_found' };
   if (bill.status !== 'pending') return { outcome: 'conflict', currentStatus: bill.status };
+  // Valor de conta de fatura = total da fatura (recalculado pelos lançamentos).
+  if (bill.cardInvoiceId) throw managedByInvoiceError();
 
   if (bill.debtId) {
     await updateDebt(ctx, bill.debtId, { monthlyAmountCents: amountCents });
@@ -424,6 +498,10 @@ export type BillUpdateResult =
  * numa conta já paga devolve o mesmo lançamento (`unchanged`), sem criar
  * outro — reforçado pelo UNIQUE de `external_id` (`bill-paid:<id>`), que
  * barra corrida entre duas requisições/cliques simultâneos.
+ *
+ * Conta de fatura de cartão (`card_invoice_id`): pagar cria uma
+ * TRANSFERÊNCIA origem → cartão (ver `payInvoiceBill`); cancelar ⇒ 409
+ * `managed_by_invoice`.
  */
 export async function markBillStatus(
   ctx: WalletContext,
@@ -431,7 +509,51 @@ export async function markBillStatus(
   change: { status: 'paid'; paidDate: string; accountId?: string } | { status: 'canceled' },
   today: string,
 ): Promise<BillUpdateResult> {
-  const result = await ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
+  // Conta de fatura de cartão: cancelar é proibido (a fatura gerencia a
+  // conta — reabra a fatura); pagar é uma TRANSFERÊNCIA (ver `payInvoiceBill`).
+  const [preview] = await ctx.db
+    .select({ cardInvoiceId: bills.cardInvoiceId })
+    .from(bills)
+    .where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)))
+    .limit(1);
+  if (preview?.cardInvoiceId && change.status === 'canceled') throw managedByInvoiceError();
+
+  const result =
+    preview?.cardInvoiceId && change.status === 'paid'
+      ? await payInvoiceBill(ctx, billId, preview.cardInvoiceId, change, today)
+      : await markRegularBillStatus(ctx, billId, change, today);
+
+  // Notificação push: só uma baixa efetiva (`updated` + `paid`), já
+  // commitada. `unchanged` (repetição idempotente), cancelamento e conflito
+  // não notificam. Em `autoPayDueBills` o contexto chega suprimido.
+  if (result.outcome === 'updated' && change.status === 'paid' && result.bill.paidTransactionId) {
+    recordNotificationEvent(ctx, {
+      kind: 'bill_paid',
+      walletId: ctx.walletId,
+      actorId: ctx.userId,
+      billId: result.bill.id,
+      paidTransactionId: result.bill.paidTransactionId,
+      amountCents: result.bill.amountCents,
+      description: result.bill.description,
+    });
+  }
+
+  // Recarrega com o nome da categoria (fora da transação).
+  if (result.outcome === 'updated' || result.outcome === 'unchanged') {
+    const fresh = await getBill(ctx, billId, today);
+    if (fresh) return { outcome: result.outcome, bill: fresh };
+  }
+  return result;
+}
+
+/** Caminho original de `markBillStatus` (conta que não é de fatura de cartão, ou cancelamento). */
+async function markRegularBillStatus(
+  ctx: WalletContext,
+  billId: string,
+  change: { status: 'paid'; paidDate: string; accountId?: string } | { status: 'canceled' },
+  today: string,
+): Promise<BillUpdateResult> {
+  return ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
     // `suppressNotificationEvents`: o `createTransaction` interno NÃO registra
     // "lançamento criado" — a baixa vira um único evento `bill_paid`,
     // registrado abaixo só depois que esta transação commitou (um rollback
@@ -472,7 +594,8 @@ export async function markBillStatus(
       externalId: `bill-paid:${bill.id}`,
       ...(accountId ? { accountId } : {}),
     };
-    const created = await createTransaction(txCtx, input);
+    // Caminho interno: sem checagem de tipo da categoria (legado; ver createTransaction).
+    const created = await createTransaction(txCtx, input, { skipCategoryKindCheck: true });
     const paidAt = new Date();
     await tx
       .update(bills)
@@ -550,28 +673,84 @@ export async function markBillStatus(
       ),
     };
   });
+}
 
-  // Notificação push: só uma baixa efetiva (`updated` + `paid`), já
-  // commitada. `unchanged` (repetição idempotente), cancelamento e conflito
-  // não notificam. Em `autoPayDueBills` o contexto chega suprimido.
-  if (result.outcome === 'updated' && change.status === 'paid' && result.bill.paidTransactionId) {
-    recordNotificationEvent(ctx, {
-      kind: 'bill_paid',
-      walletId: ctx.walletId,
-      actorId: ctx.userId,
-      billId: result.bill.id,
-      paidTransactionId: result.bill.paidTransactionId,
-      amountCents: result.bill.amountCents,
-      description: result.bill.description,
+/**
+ * Baixa de uma conta de fatura de cartão: cria uma TRANSFERÊNCIA (conta de
+ * origem → cartão), nunca uma despesa — as compras da fatura já contaram como
+ * despesa na data da compra. A perna de SAÍDA vira `paid_transaction_id` e
+ * leva a chave de idempotência `invoice-paid:<faturaId>` (UNIQUE barra retry
+ * concorrente). Ordem de travas: fatura (FOR UPDATE) → bill (FOR UPDATE,
+ * revalidada). Conta de origem = `accountId` informado ou a sugerida na bill;
+ * sem origem válida ⇒ 422 `invalid_source_account`.
+ */
+async function payInvoiceBill(
+  ctx: WalletContext,
+  billId: string,
+  invoiceId: string,
+  change: { status: 'paid'; paidDate: string; accountId?: string },
+  today: string,
+): Promise<BillUpdateResult> {
+  return ctx.db.transaction(async (tx): Promise<BillUpdateResult> => {
+    const txCtx: WalletContext = { ...ctx, db: tx, suppressNotificationEvents: true };
+    const invoice = await lockInvoice(txCtx, invoiceId);
+    if (!invoice) return { outcome: 'not_found' };
+
+    const [bill] = await tx
+      .select()
+      .from(bills)
+      .where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)))
+      .for('update')
+      .limit(1);
+    if (!bill) return { outcome: 'not_found' };
+    if (bill.cardInvoiceId !== invoiceId) throw new Error('Conta a pagar mudou. Tente novamente.');
+    if (bill.status === 'paid') return { outcome: 'unchanged', bill: toBillView({ ...bill, categoryName: null }, today) };
+    if (bill.status === 'canceled') return { outcome: 'conflict', currentStatus: bill.status };
+
+    let sourceAccountId = bill.accountId;
+    if (change.accountId) {
+      if (!(await accountExistsInWallet(txCtx, change.accountId))) return { outcome: 'account_not_found' };
+      sourceAccountId = change.accountId;
+    }
+    if (!sourceAccountId) throw invalidSourceAccountError();
+    await assertValidInvoiceSourceAccount(txCtx, sourceAccountId, invoice.accountId);
+
+    const transfer = await createTransfer(txCtx, {
+      fromAccountId: sourceAccountId,
+      toAccountId: invoice.accountId,
+      amountCents: bill.amountCents,
+      occurredOn: change.paidDate,
+      description: bill.description,
+      // Convenção do projeto: com chave de API (assistente) = 'whatsapp'; UI = 'manual'.
+      source: ctx.apiKeyId ? 'whatsapp' : 'manual',
+      externalId: `invoice-paid:${invoice.id}`,
+      apiKeyId: ctx.apiKeyId ?? null,
     });
-  }
+    const paidAt = new Date();
+    await tx
+      .update(bills)
+      .set({ status: 'paid', paidTransactionId: transfer.from.transactionId, paidAt, accountId: sourceAccountId })
+      .where(and(eq(bills.id, bill.id), eq(bills.walletId, ctx.walletId)));
+    await tx
+      .update(cardInvoices)
+      .set({ status: 'paid', paidAt })
+      .where(and(eq(cardInvoices.id, invoice.id), eq(cardInvoices.walletId, ctx.walletId)));
 
-  // Recarrega com o nome da categoria (fora da transação).
-  if (result.outcome === 'updated' || result.outcome === 'unchanged') {
-    const fresh = await getBill(ctx, billId, today);
-    if (fresh) return { outcome: result.outcome, bill: fresh };
-  }
-  return result;
+    return {
+      outcome: 'updated',
+      bill: toBillView(
+        {
+          ...bill,
+          status: 'paid',
+          paidTransactionId: transfer.from.transactionId,
+          paidAt,
+          accountId: sourceAccountId,
+          categoryName: null,
+        },
+        today,
+      ),
+    };
+  });
 }
 
 /** Cancela uma conta pendente. Açúcar sobre `markBillStatus`. */
@@ -596,6 +775,7 @@ export async function hardDeleteBill(ctx: WalletContext, billId: string): Promis
       .for('update')
       .limit(1);
     if (!bill) return { outcome: 'not_found' };
+    if (bill.cardInvoiceId) throw managedByInvoiceError();
     if (bill.status === 'paid' || bill.paidTransactionId) return { outcome: 'linked', linkedCount: 1 };
 
     await tx.delete(bills).where(and(eq(bills.id, billId), eq(bills.walletId, ctx.walletId)));
@@ -638,6 +818,8 @@ export async function autoPayDueBills(ctx: WalletContext, today: string): Promis
         eq(bills.status, 'pending'),
         eq(bills.autoPay, true),
         lte(bills.dueDate, today),
+        // Conta de fatura nunca entra na baixa automática (ver `payInvoiceBill`).
+        isNull(bills.cardInvoiceId),
       ),
     );
 

@@ -114,6 +114,8 @@ export async function getCategoryBreakdown(
       left join categories c on c.id = b.category_id and c.wallet_id = b.wallet_id
       where b.wallet_id = ${ctx.walletId}
         and b.status = 'pending'
+        -- Conta de fatura de cartão: as compras já contaram como realizado.
+        and b.card_invoice_id is null
         and b.due_date >= ${from}
         and b.due_date <= ${to}
       group by b.category_id, c.name, c.color
@@ -232,6 +234,8 @@ export async function getMonthlyIncomeExpense(
       from bills b
       where b.wallet_id = ${ctx.walletId}
         and b.status = 'pending'
+        -- Conta de fatura de cartão: as compras já contaram como realizado.
+        and b.card_invoice_id is null
         and b.due_date >= ${firstMonthStart}
         and b.due_date <= ${lastMonthEnd}
       group by 1
