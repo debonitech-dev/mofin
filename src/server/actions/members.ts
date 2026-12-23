@@ -110,15 +110,7 @@ export async function createAdditionalWalletAction(_prev: MemberFormState, formD
   const name = z.string().trim().min(1).max(60).safeParse(formData.get('name'));
   if (!name.success) return { error: 'Dê um nome à carteira (até 60 caracteres).' };
 
-  const result = await createAdditionalWallet(ctx, name.data, getEnv().BOOTSTRAP_OWNER_EMAIL);
-  if (result.kind === 'forbidden') {
-    return {
-      error:
-        result.reason === 'not_bootstrap_owner'
-          ? 'Apenas o owner principal pode criar novas carteiras.'
-          : 'Apenas o dono de uma carteira pode criar outra.',
-    };
-  }
+  const result = await createAdditionalWallet(ctx, name.data);
   logger.info({ event: 'additional_wallet_created', walletId: result.walletId, userId: ctx.userId });
   revalidatePath('/', 'layout');
   return { notice: 'Carteira criada. Troque para ela pelo seletor no topo da tela.' };

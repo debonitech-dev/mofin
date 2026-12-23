@@ -101,8 +101,7 @@ beforeAll(async () => {
   const homeCtx = createTestWalletContext({ db, walletId: home.walletId, userId: home.diegoId, role: 'owner' });
   personalKey = (await createApiKey(homeCtx, { name: 'Muse casa', scopes: ['transactions:read'] })).plaintext;
 
-  const created = await createAdditionalWallet(homeCtx, 'Condomínio', OWNER_EMAIL);
-  if (created.kind !== 'created') throw new Error('setup: condo não criado');
+  const created = await createAdditionalWallet(homeCtx, 'Condomínio');
   condoId = created.walletId;
 
   // Uma inscrição push por pessoa.
@@ -142,14 +141,17 @@ describe('schema / createAdditionalWallet', () => {
     ]);
   });
 
-  it('gate: membro comum e owner que não é o principal não criam', async () => {
-    const deboraCtx = createTestWalletContext({ db, walletId: home.walletId, userId: home.deboraId, role: 'member' });
-    expect(await createAdditionalWallet(deboraCtx, 'X', OWNER_EMAIL)).toEqual({ kind: 'forbidden', reason: 'not_owner' });
-    const fakeOwnerCtx = createTestWalletContext({ db, walletId: home.walletId, userId: home.deboraId, role: 'owner' });
-    expect(await createAdditionalWallet(fakeOwnerCtx, 'X', OWNER_EMAIL)).toEqual({
-      kind: 'forbidden',
-      reason: 'not_bootstrap_owner',
-    });
+  it('qualquer usuário (membro ou owner) cria a própria carteira extra, isolada dos demais', async () => {
+    // Usuário descartável, fora da fixture compartilhada (home.deboraId), para não poluir
+    // os testes de isolamento/remoção mais abaixo que esperam a Débora intocada.
+    const [outroMembro] = await db.insert(users).values({ email: 'outro-membro@casa.test' }).returning();
+    const ctx = createTestWalletContext({ db, walletId: home.walletId, userId: outroMembro!.id, role: 'member' });
+    const created = await createAdditionalWallet(ctx, 'Extra de outro membro');
+    const [link] = await db.select().from(walletMembers).where(eq(walletMembers.walletId, created.walletId));
+    expect(link).toMatchObject({ userId: outroMembro!.id, role: 'owner' });
+    // A carteira extra dele não aparece pro Diego, e vice-versa (listCreatedWallets filtra por createdByUserId).
+    const diegoWallets = await listUserWallets(db, home.diegoId);
+    expect(diegoWallets.map((w) => w.id)).not.toContain(created.walletId);
   });
 
   it('remover usuário apaga os vínculos extras (ON DELETE CASCADE)', async () => {
@@ -204,10 +206,16 @@ describe('carteira ativa (cookie) + loadWalletContextForUser', () => {
     ]);
   });
 
-  it('createAdditionalWalletAction: só o owner principal; cria e aparece no seletor', async () => {
-    actAs(home.deboraId);
-    expect(await createAdditionalWalletAction(undefined, buildFormData({ name: 'Minha' }))).toEqual({
-      error: 'Apenas o dono de uma carteira pode criar outra.',
+  it('createAdditionalWalletAction: qualquer usuário cria a própria; aparece no seletor dele', async () => {
+    // Precisa de uma home própria pra passar por requireWalletContext() dentro da action.
+    const [outraCasa] = await db.insert(wallets).values({ name: 'Outra casa' }).returning();
+    const [outroMembro] = await db
+      .insert(users)
+      .values({ email: 'outro-membro-2@casa.test', walletId: outraCasa!.id, role: 'owner' })
+      .returning();
+    actAs(outroMembro!.id);
+    expect(await createAdditionalWalletAction(undefined, buildFormData({ name: 'Minha' }))).toMatchObject({
+      notice: expect.stringContaining('Carteira criada'),
     });
     expect(await createAdditionalWalletAction(undefined, buildFormData({ name: '' }))).toEqual({
       error: 'Dê um nome à carteira (até 60 caracteres).',

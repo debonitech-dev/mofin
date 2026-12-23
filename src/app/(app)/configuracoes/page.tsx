@@ -11,6 +11,8 @@ import { getEnv } from "@/env";
 import { removeMemberAction, revokeInvitationAction } from "@/server/actions/members";
 import { requireWalletContext } from "@/server/dal/context";
 import { isCurrentUserBootstrapOwner, listCreatedWallets, listMembers, listPendingInvitations } from "@/server/dal/members";
+// A seção "Criar carteira extra" fica disponível para qualquer usuário (membro ou owner) —
+// é uma carteira do próprio ctx.userId, isolada dos demais membros da carteira atual.
 
 export const metadata: Metadata = { title: "Configurações" };
 
@@ -23,7 +25,7 @@ async function MembersSection() {
   const [members, invitations, createdWallets, isBootstrapOwner] = await Promise.all([
     listMembers(ctx),
     isOwner ? listPendingInvitations(ctx) : Promise.resolve([]),
-    isOwner ? listCreatedWallets(ctx) : Promise.resolve([]),
+    listCreatedWallets(ctx),
     isOwner ? isCurrentUserBootstrapOwner(ctx, getEnv().BOOTSTRAP_OWNER_EMAIL) : Promise.resolve(false),
   ]);
   // Apresentação: a carteira extra (ex.: condomínio) não é uma "vinculada" —
@@ -84,33 +86,31 @@ async function MembersSection() {
         </section>
       ) : null}
 
-      {isBootstrapOwner ? (
-        <section className="space-y-4 rounded-xl border border-border bg-card p-4">
-          <div>
-            <h2 className="font-semibold">Criar carteira extra para você</h2>
-            <p className="text-sm text-muted-foreground">
-              Uma carteira separada que só você acessa (ex.: condomínio), sem convite nem outro e-mail. Quem participa
-              desta carteira não a vê. Troque entre elas pelo seletor no topo da tela.
-            </p>
+      <section className="space-y-4 rounded-xl border border-border bg-card p-4">
+        <div>
+          <h2 className="font-semibold">Criar carteira extra para você</h2>
+          <p className="text-sm text-muted-foreground">
+            Uma carteira separada que só você acessa (ex.: condomínio), sem convite nem outro e-mail. Quem participa
+            desta carteira não a vê. Troque entre elas pelo seletor no topo da tela.
+          </p>
+        </div>
+        <CreateAdditionalWalletForm />
+        {extraWallets.length > 0 ? (
+          <div className="space-y-2">
+            <h3 className="text-sm font-medium text-muted-foreground">Carteiras extras suas</h3>
+            <ul className="divide-y divide-border">
+              {extraWallets.map((w) => (
+                <li key={w.id} className="py-2">
+                  <p className="truncate text-sm font-medium">{w.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {w.memberCount} {w.memberCount === 1 ? "membro" : "membros"}
+                  </p>
+                </li>
+              ))}
+            </ul>
           </div>
-          <CreateAdditionalWalletForm />
-          {extraWallets.length > 0 ? (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium text-muted-foreground">Carteiras extras suas</h3>
-              <ul className="divide-y divide-border">
-                {extraWallets.map((w) => (
-                  <li key={w.id} className="py-2">
-                    <p className="truncate text-sm font-medium">{w.name}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {w.memberCount} {w.memberCount === 1 ? "membro" : "membros"}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
+        ) : null}
+      </section>
 
       {isOwner ? (
         <section className="space-y-4 rounded-xl border border-border bg-card p-4">

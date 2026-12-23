@@ -390,28 +390,19 @@ export async function createLinkedWallet(
   });
 }
 
-export type CreateAdditionalWalletResult =
-  | { kind: 'created'; walletId: string }
-  | { kind: 'forbidden'; reason: 'not_owner' | 'not_bootstrap_owner' };
+export type CreateAdditionalWalletResult = { kind: 'created'; walletId: string };
 
 /**
  * Cria uma carteira EXTRA do próprio usuário (ex.: condomínio), sem convite
  * nem segundo e-mail: categorias padrão + conta "Carteira" e vínculo
  * `wallet_members(role='owner')` para `ctx.userId`. `users.wallet_id` (home)
- * não muda — a troca é pelo seletor (cookie). Mesmo gate de
- * `createLinkedWallet`: só o owner principal (`bootstrapOwnerEmail`).
- * `created_by_user_id` = criador, como nas vinculadas (§4.4.5).
+ * não muda — a troca é pelo seletor (cookie). Qualquer usuário autenticado
+ * pode criar a sua própria (membro ou owner da carteira atual) — é um
+ * vínculo isolado do próprio `ctx.userId`, sem afetar outros membros da
+ * carteira home dele. `created_by_user_id` = criador, como nas vinculadas
+ * (§4.4.5), para reaproveitar o fluxo de chaves de API gerenciadas.
  */
-export async function createAdditionalWallet(
-  ctx: WalletContext,
-  name: string,
-  bootstrapOwnerEmail: string,
-): Promise<CreateAdditionalWalletResult> {
-  if (ctx.role !== 'owner') return { kind: 'forbidden', reason: 'not_owner' };
-  if (!(await isCurrentUserBootstrapOwner(ctx, bootstrapOwnerEmail))) {
-    return { kind: 'forbidden', reason: 'not_bootstrap_owner' };
-  }
-
+export async function createAdditionalWallet(ctx: WalletContext, name: string): Promise<CreateAdditionalWalletResult> {
   return ctx.db.transaction(async (tx) => {
     const [wallet] = await tx.insert(wallets).values({ name, createdByUserId: ctx.userId }).returning({ id: wallets.id });
     if (!wallet) throw new Error('Failed to create additional wallet');
