@@ -117,6 +117,16 @@ export const createLancamentoSchema = z
     if (v.account !== undefined && v.account_id !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['account'], message: 'Informe account OU account_id, não ambos.' });
     }
+    // Receita sempre precisa de uma origem (categoria) — mesma regra do
+    // formulário web (§ app/lancamentos/novo). O assistente (Muse) deve
+    // sempre resolver/perguntar a categoria antes de lançar uma receita.
+    if (v.type === 'income' && v.category === undefined && v.category_id === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['category'],
+        message: 'category ou category_id é obrigatório para lançamentos de receita (type=income).',
+      });
+    }
   });
 
 export type CreateLancamentoBody = z.infer<typeof createLancamentoSchema>;

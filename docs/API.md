@@ -233,7 +233,7 @@ Repetir a mesma chave não duplica nada: a API responde `200` com o lançamento 
 | `type` | sim | `expense` ou `income` |
 | `amount` ou `amount_cents` | sim (um dos dois) | Valor |
 | `description` | sim | Até 200 caracteres |
-| `category` ou `category_id` | não | Nome (sem diferenciar maiúsculas) ou UUID. Não combine os dois |
+| `category` ou `category_id` | **sim para `type: "income"`**, não para `expense` | Nome (sem diferenciar maiúsculas) ou UUID. Não combine os dois |
 | `account` ou `account_id` | não | Nome ou UUID. Sem informar, usa a conta padrão com `account_inferred: true` |
 | `occurred_on` | não | `YYYY-MM-DD`. Padrão: hoje |
 | `author_user_id` | não | Deve ser membro da carteira. Padrão: dono da chave. Resolva o remetente com `GET /contatos?phone=` (ver abaixo) |
@@ -292,6 +292,7 @@ Resposta `201`:
 Campos de decisão para o assistente:
 
 - `category_status`: `matched` ou `needs_review`. Com `needs_review`, o lançamento fica **sem categoria** (`category: null`) e `category_suggestions` traz até 3 sugestões `{ id, name }` por similaridade. O assistente deve perguntar ao usuário e, depois, o app ainda não tem rota para recategorizar via API.
+- **Receita sempre precisa de categoria** (`type: "income"` ⇒ `category` ou `category_id` obrigatório). Faltando os dois ⇒ `400 invalid_request` (categoria não informada); nome que não casa com nenhuma categoria existente ⇒ `needs_review` normalmente (não bloqueia), já que o campo foi informado — o assistente deve então usar `GET /categorias?kind=income` ou as sugestões de `category_suggestions` para resolver com o usuário **antes** de tentar de novo, nunca lançar receita sem perguntar a origem (salário, freelance, aluguel recebido, etc.). Despesa continua opcional (fica `needs_review`/"A revisar" quando omitida).
 - `budget`: `null` para receitas ou lançamentos sem categoria. `status` é `ok`, `warning` ou `exceeded`.
 - `possible_duplicate_of`: não bloqueia a gravação. Se não for `null`, o assistente deve avisar o usuário.
 - `idempotent_replay: true` com status `200`: o lançamento já existia.

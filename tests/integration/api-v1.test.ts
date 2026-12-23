@@ -323,6 +323,12 @@ describe('POST /api/v1/lancamentos', () => {
     expect(body.category_suggestions.length).toBeLessThanOrEqual(3);
   });
 
+  it('receita sem category/category_id ⇒ 400 invalid_request', async () => {
+    const res = await post({ type: 'income', amount: '100', description: 'sem origem' }, { 'idempotency-key': 'income-no-cat' });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.code).toBe('invalid_request');
+  });
+
   it('conta por nome ⇒ account_inferred=false; conta/categoria/autor de outra carteira ⇒ 422', async () => {
     const ok = await post({ type: 'expense', amount: '10', description: 'x', account: 'nubank' }, { 'idempotency-key': 'acc-1' });
     expect((await ok.json()).transaction).toMatchObject({ account: { id: w1.nubankId }, account_inferred: false });
