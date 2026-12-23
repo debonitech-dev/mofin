@@ -32,7 +32,7 @@ export interface WalletBalanceSummary {
  * não dinheiro disponível — por isso fica de fora do "saldo total" (mas aparece
  * normalmente no card da própria conta).
  */
-const EARMARKED_ACCOUNT_TYPES = new Set(['voucher', 'voucher_fuel']);
+export const EARMARKED_ACCOUNT_TYPES: ReadonlySet<string> = new Set(['voucher', 'voucher_fuel']);
 
 export async function getWalletBalanceSummary(ctx: WalletContext): Promise<WalletBalanceSummary> {
   const accounts = await listAccounts(ctx);

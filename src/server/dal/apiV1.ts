@@ -357,6 +357,31 @@ export async function listApiTransactions(
   return { rows: page.map((r) => toView(r)), nextCursor };
 }
 
+/**
+ * Todos os lançamentos de um período (mesmas colunas/joins de `GET
+ * /api/v1/lancamentos`), sem paginação — para o relatório em PDF, que faz a
+ * quebra visual em páginas. Ordem cronológica (`occurred_on, created_at, id`).
+ */
+export async function listTransactionViewsInPeriod(
+  ctx: WalletContext,
+  filter: { from: string; to: string; types: Transaction['type'][]; accountId?: string; categoryId?: string },
+): Promise<ApiTransactionView[]> {
+  const rows = await transactionViewQuery(ctx)
+    .where(
+      and(
+        eq(transactions.walletId, ctx.walletId),
+        isNull(transactions.deletedAt),
+        gte(transactions.occurredOn, filter.from),
+        lte(transactions.occurredOn, filter.to),
+        inArray(transactions.type, filter.types),
+        filter.accountId ? eq(transactions.accountId, filter.accountId) : undefined,
+        filter.categoryId ? eq(transactions.categoryId, filter.categoryId) : undefined,
+      ),
+    )
+    .orderBy(asc(transactions.occurredOn), asc(transactions.createdAt), asc(transactions.id));
+  return rows.map((r) => toView(r));
+}
+
 /** Categoria (qualquer kind, inclusive arquivada) por nome normalizado — para filtros. */
 export async function findCategoryIdsByName(ctx: WalletContext, name: string): Promise<string[]> {
   const rows = await ctx.db

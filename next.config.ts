@@ -5,6 +5,19 @@ import { getStaticSecurityHeaders } from "./src/server/security/headers";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // Relatório PDF (src/app/api/relatorios/pdf): resvg é módulo nativo
+  // (napi-rs) e o PDFKit carrega as métricas das fontes padrão com `require`
+  // dinâmico — os dois rodam via `require` do Node em vez de entrarem no bundle.
+  serverExternalPackages: ["pdfkit", "@resvg/resvg-js"],
+  // Arquivos lidos com fs em runtime pelo relatório: tokens de cor (OKLCH) e
+  // assets da marca (fora do bundle da função por padrão).
+  outputFileTracingIncludes: {
+    "/api/relatorios/pdf": [
+      "./src/app/globals.css",
+      "./public/brand/mofin-logo.png",
+      "./public/brand/icon-192.png",
+    ],
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

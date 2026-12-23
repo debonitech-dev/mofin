@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { Button } from '@/components/ui/button';
 import { formatMonthLabel, MonthSelector } from '@/components/month-selector';
+import { ReportDialog } from '@/components/forms/report-dialog';
 import { PagePlaceholder } from '@/components/page-placeholder';
 import { RecurringRulesSection } from '@/components/recurring-rules-section';
 import { formatBRL } from '@/lib/money';
@@ -71,6 +72,15 @@ export default async function LancamentosPage({
   const categories = [...expenseCategories, ...incomeCategories];
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  const reportDialog = (
+    <ReportDialog
+      accounts={accounts.filter((a) => !a.archivedAt).map((a) => ({ id: a.id, name: a.name }))}
+      categories={categories.filter((c) => !c.archivedAt).map((c) => ({ id: c.id, name: c.name }))}
+      defaultFrom={from}
+      defaultTo={to}
+    />
+  );
+
   const hasAnyFilter = Boolean(
     get('conta') || get('categoria') || get('autor') || get('origem') || get('tipo'),
   );
@@ -80,7 +90,10 @@ export default async function LancamentosPage({
       <div className="space-y-6">
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-lg font-semibold">Lançamentos</h1>
-          <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
+          <div className="flex items-center gap-2">
+            {reportDialog}
+            <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
+          </div>
         </div>
 
         <MonthSelector
@@ -107,7 +120,10 @@ export default async function LancamentosPage({
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-lg font-semibold">Lançamentos</h1>
-        <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
+        <div className="flex items-center gap-2">
+          {reportDialog}
+          <Button size="sm" render={<Link href="/lancamentos/novo">Novo</Link>} />
+        </div>
       </div>
 
       <MonthSelector
