@@ -31,7 +31,7 @@ type Step =
   | { kind: "done" }
   | { kind: "error"; message: string };
 
-function CredentialsForm({ onSaved }: { onSaved: () => void }) {
+function CredentialsForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () => void }) {
   const [state, formAction, pending] = useActionState<PluggyCredentialsFormState, FormData>(
     async (prev, formData) => {
       const result = await savePluggyCredentialsAction(prev, formData);
@@ -80,10 +80,17 @@ function CredentialsForm({ onSaved }: { onSaved: () => void }) {
               {state.message}
             </p>
           ) : null}
-          <Button type="submit" disabled={pending} className="w-full">
-            {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-            Salvar credencial
-          </Button>
+          <div className="flex gap-2">
+            {onCancel ? (
+              <Button type="button" variant="outline" onClick={onCancel} disabled={pending}>
+                Cancelar
+              </Button>
+            ) : null}
+            <Button type="submit" disabled={pending} className="flex-1">
+              {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+              Salvar credencial
+            </Button>
+          </div>
         </form>
       </CardContent>
     </Card>
@@ -92,6 +99,7 @@ function CredentialsForm({ onSaved }: { onSaved: () => void }) {
 
 export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: boolean; accounts: LocalAccount[] }) {
   const [credentialsReady, setCredentialsReady] = useState(hasCredentials);
+  const [editingCredentials, setEditingCredentials] = useState(false);
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [pending, startTransition] = useTransition();
   const [selectedAccountId, setSelectedAccountId] = useState("");
@@ -156,8 +164,16 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
     });
   }
 
-  if (!credentialsReady) {
-    return <CredentialsForm onSaved={() => setCredentialsReady(true)} />;
+  if (!credentialsReady || editingCredentials) {
+    return (
+      <CredentialsForm
+        onSaved={() => {
+          setCredentialsReady(true);
+          setEditingCredentials(false);
+        }}
+        onCancel={credentialsReady ? () => setEditingCredentials(false) : undefined}
+      />
+    );
   }
 
   if (step.kind === "done") {
@@ -341,6 +357,14 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
             Buscar contas
           </Button>
         </div>
+
+        <button
+          type="button"
+          className="w-full text-center text-sm text-muted-foreground underline underline-offset-2"
+          onClick={() => setEditingCredentials(true)}
+        >
+          Trocar credencial (client_id/client_secret)
+        </button>
       </CardContent>
     </Card>
   );
