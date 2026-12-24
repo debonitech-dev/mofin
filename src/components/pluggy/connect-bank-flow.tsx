@@ -98,47 +98,61 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
   const [selectedPluggyAccountId, setSelectedPluggyAccountId] = useState("");
   const [itemIdInput, setItemIdInput] = useState("");
 
+  const STALE_PAGE_MESSAGE = "Algo deu errado ao falar com o servidor. Feche e reabra o app e tente de novo.";
+
   async function loadItemAccounts(itemId: string) {
     setStep({ kind: "loading_item" });
-    const accountsResult = await listPluggyItemAccountsAction(itemId);
-    if (!accountsResult.ok) {
-      setStep({ kind: "error", message: accountsResult.message });
-      return;
+    try {
+      const accountsResult = await listPluggyItemAccountsAction(itemId);
+      if (!accountsResult.ok) {
+        setStep({ kind: "error", message: accountsResult.message });
+        return;
+      }
+      setStep({ kind: "picking", itemId, bankAccounts: accountsResult.accounts });
+    } catch {
+      setStep({ kind: "error", message: STALE_PAGE_MESSAGE });
     }
-    setStep({ kind: "picking", itemId, bankAccounts: accountsResult.accounts });
   }
 
   function pickBankAccount(itemId: string, pluggyAccountId: string) {
     if (!selectedAccountId) return;
     startTransition(async () => {
-      const result = await previewLinkPluggyAccountAction({
-        itemId,
-        pluggyAccountId,
-        accountId: selectedAccountId,
-      });
-      if (!result.ok) {
-        setStep((current) => (current.kind === "picking" ? { ...current, error: result.message } : current));
-        return;
+      try {
+        const result = await previewLinkPluggyAccountAction({
+          itemId,
+          pluggyAccountId,
+          accountId: selectedAccountId,
+        });
+        if (!result.ok) {
+          setStep((current) => (current.kind === "picking" ? { ...current, error: result.message } : current));
+          return;
+        }
+        setStep({ kind: "previewing", itemId, pluggyAccountId, preview: result.preview });
+      } catch {
+        setStep((current) => (current.kind === "picking" ? { ...current, error: STALE_PAGE_MESSAGE } : current));
       }
-      setStep({ kind: "previewing", itemId, pluggyAccountId, preview: result.preview });
     });
   }
 
   function confirmLink(itemId: string, pluggyAccountId: string, preview: PluggyLinkPreview) {
     setStep({ kind: "confirming", itemId, pluggyAccountId, preview });
     startTransition(async () => {
-      const result = await linkPluggyAccountAction({
-        itemId,
-        pluggyAccountId,
-        accountId: preview.accountId,
-        cutoffDate: preview.cutoffDate,
-        expectedNewInitialBalanceCents: preview.newInitialBalanceCents,
-      });
-      if (!result.ok) {
-        setStep({ kind: "error", message: result.message });
-        return;
+      try {
+        const result = await linkPluggyAccountAction({
+          itemId,
+          pluggyAccountId,
+          accountId: preview.accountId,
+          cutoffDate: preview.cutoffDate,
+          expectedNewInitialBalanceCents: preview.newInitialBalanceCents,
+        });
+        if (!result.ok) {
+          setStep({ kind: "error", message: result.message });
+          return;
+        }
+        setStep({ kind: "done" });
+      } catch {
+        setStep({ kind: "error", message: STALE_PAGE_MESSAGE });
       }
-      setStep({ kind: "done" });
     });
   }
 
