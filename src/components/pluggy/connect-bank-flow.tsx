@@ -169,9 +169,24 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
         <CardContent className="space-y-4 pt-6">
           <p className="text-sm font-medium">Escolha a conta do banco e a conta do Mofin para vincular</p>
           {linkable.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nenhuma conta corrente/poupança em BRL encontrada nesse login.
-            </p>
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Nenhuma conta corrente/poupança em BRL encontrada nesse login. Só vinculamos conta corrente ou
+                poupança, em reais.
+              </p>
+              {step.bankAccounts.length > 0 ? (
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {step.bankAccounts.map((a) => (
+                    <li key={a.pluggyAccountId}>
+                      {a.name} — {a.subtype}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Button variant="outline" className="w-full" onClick={() => setStep({ kind: "idle" })}>
+                Voltar
+              </Button>
+            </div>
           ) : (
             <div className="space-y-3">
               <select
@@ -204,14 +219,19 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
                   {step.error}
                 </p>
               ) : null}
-              <Button
-                className="w-full"
-                disabled={!selectedPluggyAccountId || !selectedAccountId || pending}
-                onClick={() => pickBankAccount(step.itemId, selectedPluggyAccountId)}
-              >
-                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-                Ver prévia
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setStep({ kind: "idle" })} disabled={pending}>
+                  Voltar
+                </Button>
+                <Button
+                  className="flex-1"
+                  disabled={!selectedPluggyAccountId || !selectedAccountId || pending}
+                  onClick={() => pickBankAccount(step.itemId, selectedPluggyAccountId)}
+                >
+                  {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                  Ver prévia
+                </Button>
+              </div>
             </div>
           )}
         </CardContent>
