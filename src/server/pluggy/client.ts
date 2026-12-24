@@ -12,9 +12,7 @@ import 'server-only';
  */
 
 const PLUGGY_API_URL = 'https://api.pluggy.ai';
-/** Máximo aceito pela Pluggy em `GET /transactions`. */
-const TRANSACTIONS_PAGE_SIZE = 500;
-/** Trava contra paginação infinita (500 × 20 = 10.000 transações por conta por chamada). */
+/** Trava contra paginação infinita (`GET /v2/transactions` pagina 500 por página; 500 × 20 = 10.000 por conta por chamada). */
 const MAX_TRANSACTION_PAGES = 20;
 
 export interface PluggyCredentials {
@@ -256,15 +254,12 @@ class HttpPluggyClient implements PluggyClient {
 
   async listTransactions(accountId: string, from: string, to: string): Promise<PluggyTransaction[]> {
     const all: PluggyTransaction[] = [];
-    for (let page = 1; page <= MAX_TRANSACTION_PAGES; page++) {
-      const query = new URLSearchParams({
-        accountId,
-        from,
-        to,
-        pageSize: String(TRANSACTIONS_PAGE_SIZE),
-        page: String(page),
-      });
-      const body = await this.get(`/transactions?${query.toString()}`);
+    // `GET /transactions` (v1, paginado por página) foi desativado pela Pluggy;
+    // `GET /v2/transactions` pagina por cursor (`next`), sem `page`/`pageSize`/`totalPages`.
+    let path: string | null = `/v2/transactions?${new URLSearchParams({ accountId, dateFrom: from, dateTo: to }).toString()}`;
+    for (let page = 1; path; page++) {
+      if (page > MAX_TRANSACTION_PAGES) throw new PluggyApiError('unavailable');
+      const body = await this.get(path);
       const results = resultsOf(body);
       for (const t of results) {
         const id = str(t.id);
@@ -281,17 +276,17 @@ class HttpPluggyClient implements PluggyClient {
           type: str(t.type) ?? '',
         });
       }
-      if (typeof body.totalPages !== 'number' || !Number.isFinite(body.totalPages)) {
-        // Sem `totalPages`: página cheia indica que provavelmente há mais —
-        // falha em vez de importar um extrato parcial. Página incompleta é
-        // a última.
-        if (results.length >= TRANSACTIONS_PAGE_SIZE) throw new PluggyApiError('unavailable');
-        return all;
+      const next = body.next;
+      if (next === null || next === undefined) {
+        path = null;
+      } else if (typeof next === 'string' && next.length > 0) {
+        // `next` já vem como querystring pronta para a próxima página.
+        path = `/v2/transactions${next}`;
+      } else {
+        throw new PluggyApiError('unavailable');
       }
-      if (page >= body.totalPages || results.length === 0) return all;
     }
-    // Mais páginas que o teto: falha em vez de importar um extrato parcial.
-    throw new PluggyApiError('unavailable');
+    return all;
   }
 
   async createConnectToken(itemId?: string): Promise<string> {

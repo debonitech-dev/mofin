@@ -47,28 +47,36 @@ async function expectUnavailable(promise: Promise<unknown>) {
 }
 
 describe('listTransactions', () => {
-  it('percorre as páginas até totalPages', async () => {
-    handler = (url) => ({ results: [tx(`t${url.searchParams.get('page')}`)], totalPages: 2 });
+  it('percorre as páginas seguindo o cursor `next`', async () => {
+    handler = (url) =>
+      url.searchParams.has('after')
+        ? { results: [tx('t2')], next: null }
+        : { results: [tx('t1')], next: '?accountId=acc&after=cursor1' };
     expect((await client().listTransactions('acc', '2026-01-01', '2026-01-31')).map((t) => t.id)).toEqual(['t1', 't2']);
   });
 
   it('`results` que não é array ⇒ unavailable', async () => {
-    handler = () => ({ results: null, totalPages: 1 });
+    handler = () => ({ results: null, next: null });
     await expectUnavailable(client().listTransactions('acc', '2026-01-01', '2026-01-31'));
   });
 
   it('item de `results` sem id/data ⇒ unavailable (nunca pula em silêncio)', async () => {
-    handler = () => ({ results: [tx('t1'), { id: 't2' }], totalPages: 1 });
+    handler = () => ({ results: [tx('t1'), { id: 't2' }], next: null });
     await expectUnavailable(client().listTransactions('acc', '2026-01-01', '2026-01-31'));
   });
 
-  it('sem totalPages e página cheia ⇒ unavailable (provavelmente há mais páginas)', async () => {
-    handler = () => ({ results: Array.from({ length: 500 }, (_, i) => tx(`t${i}`)) });
+  it('`next` que não é string nem null/undefined ⇒ unavailable', async () => {
+    handler = () => ({ results: [tx('t1')], next: 123 });
     await expectUnavailable(client().listTransactions('acc', '2026-01-01', '2026-01-31'));
   });
 
-  it('sem totalPages e página incompleta ⇒ é a última', async () => {
-    handler = () => ({ results: [tx('t1')] });
+  it('mais páginas que o teto ⇒ unavailable (nunca importa extrato parcial)', async () => {
+    handler = () => ({ results: [tx('t1')], next: '?accountId=acc&after=sempre-mais' });
+    await expectUnavailable(client().listTransactions('acc', '2026-01-01', '2026-01-31'));
+  });
+
+  it('`next: null` ⇒ é a última página', async () => {
+    handler = () => ({ results: [tx('t1')], next: null });
     expect(await client().listTransactions('acc', '2026-01-01', '2026-01-31')).toHaveLength(1);
   });
 });
