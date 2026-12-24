@@ -45,7 +45,6 @@ export function getStaticSecurityHeaders(): HttpHeader[] {
  *
  * - `default-src 'self'`
  * - `img-src 'self' data: https://lh3.googleusercontent.com` (avatar do Google)
- * - `frame-src https://connect.pluggy.ai` (widget de conexão bancária, `pluggy-connect-sdk`)
  * - `frame-ancestors 'none'`
  * - scripts liberados só com o nonce da requisição
  * - `style-src` usa `'unsafe-inline'`: o nonce de CSP não cobre o atributo
@@ -62,7 +61,6 @@ export function buildCspHeaderValue(nonce: string, isDev: boolean): string {
     img-src 'self' data: https://lh3.googleusercontent.com;
     font-src 'self';
     connect-src 'self';
-    frame-src https://connect.pluggy.ai;
     object-src 'none';
     base-uri 'self';
     form-action 'self';

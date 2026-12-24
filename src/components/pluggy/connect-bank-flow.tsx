@@ -1,12 +1,11 @@
 "use client";
 
 import { useActionState, useState, useTransition } from "react";
-import { Landmark, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
-  createPluggyConnectTokenAction,
   linkPluggyAccountAction,
   listPluggyItemAccountsAction,
   previewLinkPluggyAccountAction,
@@ -25,7 +24,6 @@ type LocalAccount = { id: string; name: string };
 
 type Step =
   | { kind: "idle" }
-  | { kind: "connecting" }
   | { kind: "loading_item" }
   | { kind: "picking"; itemId: string; bankAccounts: PluggyItemAccountView[]; error?: string }
   | { kind: "previewing"; itemId: string; pluggyAccountId: string; preview: PluggyLinkPreview }
@@ -46,11 +44,24 @@ function CredentialsForm({ onSaved }: { onSaved: () => void }) {
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
-        <p className="text-sm text-muted-foreground">
-          Cadastre a credencial do Meu Pluggy (client_id e client_secret gerados em{" "}
-          <span className="font-medium">meu.pluggy.ai</span> → Acesso à API, depois de você conectar seu banco lá)
-          antes de trazer a conta pro Mofin.
-        </p>
+        <ol className="list-decimal space-y-1 pl-4 text-sm text-muted-foreground">
+          <li>
+            Acesse{" "}
+            <a
+              href="https://meu.pluggy.ai"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-primary underline underline-offset-2"
+            >
+              meu.pluggy.ai
+            </a>{" "}
+            e conecte seu banco (login é separado do Mofin).
+          </li>
+          <li>
+            Em <span className="font-medium">Acesso à API</span>, ative e escolha a conexão a liberar.
+          </li>
+          <li>Copie o Client ID e o Client Secret mostrados lá e cole aqui.</li>
+        </ol>
         <form action={formAction} className="space-y-3">
           <div className="space-y-1.5">
             <label htmlFor="clientId" className="block text-sm font-medium">
@@ -85,7 +96,6 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
   const [pending, startTransition] = useTransition();
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [selectedPluggyAccountId, setSelectedPluggyAccountId] = useState("");
-  const [showItemIdForm, setShowItemIdForm] = useState(false);
   const [itemIdInput, setItemIdInput] = useState("");
 
   async function loadItemAccounts(itemId: string) {
@@ -96,36 +106,6 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
       return;
     }
     setStep({ kind: "picking", itemId, bankAccounts: accountsResult.accounts });
-  }
-
-  async function openWidget() {
-    setStep({ kind: "connecting" });
-    const tokenResult = await createPluggyConnectTokenAction();
-    if (!tokenResult.ok) {
-      setStep({ kind: "error", message: tokenResult.message });
-      return;
-    }
-
-    const { PluggyConnect } = await import("pluggy-connect-sdk");
-    const widget = new PluggyConnect({
-      connectToken: tokenResult.accessToken,
-      includeSandbox: true,
-      onSuccess: async ({ item }) => {
-        const accountsResult = await listPluggyItemAccountsAction(item.id);
-        if (!accountsResult.ok) {
-          setStep({ kind: "error", message: accountsResult.message });
-          return;
-        }
-        setStep({ kind: "picking", itemId: item.id, bankAccounts: accountsResult.accounts });
-      },
-      onError: ({ message }) => {
-        setStep({ kind: "error", message });
-      },
-      onClose: () => {
-        setStep((current) => (current.kind === "connecting" ? { kind: "idle" } : current));
-      },
-    });
-    void widget.init();
   }
 
   function pickBankAccount(itemId: string, pluggyAccountId: string) {
@@ -285,7 +265,7 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
     );
   }
 
-  const busy = step.kind === "connecting" || step.kind === "loading_item";
+  const busy = step.kind === "loading_item";
 
   return (
     <Card>
@@ -296,48 +276,37 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
           </p>
         ) : null}
 
-        {!showItemIdForm ? (
-          <>
-            <Button onClick={openWidget} disabled={busy} className="w-full">
-              {step.kind === "connecting" ? <Loader2 className="size-4 animate-spin" /> : <Landmark className="size-4" />}
-              Conectar banco (sandbox / teste)
-            </Button>
-            <button
-              type="button"
-              className="w-full text-center text-sm text-muted-foreground underline underline-offset-2"
-              onClick={() => setShowItemIdForm(true)}
-            >
-              Já tenho um itemId do Meu Pluggy
-            </button>
-          </>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              Cole o <span className="font-medium">itemId</span> gerado em meu.pluggy.ai → Acesso à API, depois de
-              liberar a conexão com a credencial que você acabou de cadastrar.
-            </p>
-            <input
-              value={itemIdInput}
-              onChange={(e) => setItemIdInput(e.target.value)}
-              placeholder="itemId"
-              className={inputClass}
-              autoComplete="off"
-            />
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setShowItemIdForm(false)} disabled={busy}>
-                Voltar
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={busy || !itemIdInput.trim()}
-                onClick={() => loadItemAccounts(itemIdInput.trim())}
-              >
-                {step.kind === "loading_item" ? <Loader2 className="size-4 animate-spin" /> : null}
-                Buscar contas
-              </Button>
-            </div>
-          </div>
-        )}
+        <a
+          href="https://meu.pluggy.ai"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-input bg-background text-sm font-medium"
+        >
+          <ExternalLink className="size-4" aria-hidden="true" />
+          Conectar no Meu Pluggy
+        </a>
+
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            Depois de liberar a conexão em Acesso à API, cole aqui o <span className="font-medium">itemId</span>{" "}
+            gerado lá.
+          </p>
+          <input
+            value={itemIdInput}
+            onChange={(e) => setItemIdInput(e.target.value)}
+            placeholder="itemId"
+            className={inputClass}
+            autoComplete="off"
+          />
+          <Button
+            className="w-full"
+            disabled={busy || !itemIdInput.trim()}
+            onClick={() => loadItemAccounts(itemIdInput.trim())}
+          >
+            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            Buscar contas
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
