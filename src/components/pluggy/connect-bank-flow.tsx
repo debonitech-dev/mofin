@@ -84,6 +84,7 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [pending, startTransition] = useTransition();
   const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [selectedPluggyAccountId, setSelectedPluggyAccountId] = useState("");
   const [showItemIdForm, setShowItemIdForm] = useState(false);
   const [itemIdInput, setItemIdInput] = useState("");
 
@@ -136,7 +137,7 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
         accountId: selectedAccountId,
       });
       if (!result.ok) {
-        setStep({ kind: "error", message: result.message });
+        setStep((current) => (current.kind === "picking" ? { ...current, error: result.message } : current));
         return;
       }
       setStep({ kind: "previewing", itemId, pluggyAccountId, preview: result.preview });
@@ -193,10 +194,11 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
             </p>
           ) : (
             <div className="space-y-3">
-              <select className={inputClass} defaultValue="" onChange={(e) => {
-                const pluggyAccountId = e.target.value;
-                if (pluggyAccountId) pickBankAccount(step.itemId, pluggyAccountId);
-              }}>
+              <select
+                className={inputClass}
+                value={selectedPluggyAccountId}
+                onChange={(e) => setSelectedPluggyAccountId(e.target.value)}
+              >
                 <option value="" disabled>
                   Conta do banco
                 </option>
@@ -217,7 +219,19 @@ export function ConnectBankFlow({ hasCredentials, accounts }: { hasCredentials: 
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-muted-foreground">Selecione os dois campos acima para ver a prévia.</p>
+              {step.error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {step.error}
+                </p>
+              ) : null}
+              <Button
+                className="w-full"
+                disabled={!selectedPluggyAccountId || !selectedAccountId || pending}
+                onClick={() => pickBankAccount(step.itemId, selectedPluggyAccountId)}
+              >
+                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
+                Ver prévia
+              </Button>
             </div>
           )}
         </CardContent>
